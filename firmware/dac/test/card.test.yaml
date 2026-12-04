@@ -1,0 +1,8 @@
+name: 'Jukebox (DAC build): boots, joins Wokwi-GUEST, reacts to a card'
+version: 1
+author: jukebox
+steps:
+  - wait-serial: '[SYSTEM] Initialisation complete.'
+  - wait-serial: '[WIFI] Connecting to Wokwi-GUEST'
+  - write-serial: "CARD 04A1B2C3\n"
+  - wait-serial: 'card 04A1B2C3'

@@ -1,0 +1,6 @@
+{
+  "name": "audioplayer",
+  "author": "jukebox",
+  "pins": ["GND", "5V", "TX", "RX", "OUT"],
+  "controls": []
+}

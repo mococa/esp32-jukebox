@@ -1,0 +1,11 @@
+[wokwi]
+version = 1
+firmware = ".pio/build/wokwi/firmware.bin"
+elf = ".pio/build/wokwi/firmware.elf"
+
+# N9301 player stand-in: prints the frames it receives and answers state queries.
+# On wokwi.com the chip is compiled from chips/audioplayer.chip.c automatically; for the CLI build it with the
+# wokwi chips toolchain (https://docs.wokwi.com/chips-api/getting-started) and point `binary` at the .wasm.
+[[chip]]
+name = "audioplayer"
+binary = "chips/audioplayer.chip.wasm"

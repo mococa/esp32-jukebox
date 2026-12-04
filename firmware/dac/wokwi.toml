@@ -1,0 +1,5 @@
+[wokwi]
+version = 1
+firmware = ".pio/build/wokwi/firmware.bin"
+elf = ".pio/build/wokwi/firmware.elf"
+# The SD card part needs an image with /music/<UID>.mp3 to test local playback; audio itself is not simulated.

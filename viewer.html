@@ -1,0 +1,335 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Jukebox case</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1b1f; color: #ddd; font: 13px system-ui, sans-serif; overflow: hidden; }
+  .panel { position: fixed; background: #000a; padding: 10px 12px; border-radius: 8px; backdrop-filter: blur(4px); }
+  #ui { top: 10px; left: 10px; max-height: calc(100% - 40px); overflow: auto; }
+  #ui label { display: block; margin: 4px 0; white-space: nowrap; }
+  #ui h4 { margin: 8px 0 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #999; }
+  #ui input[type=range] { width: 110px; vertical-align: middle; }
+  #ui select, #ui input[type=color] { vertical-align: middle; }
+  #legend { top: 10px; right: 10px; max-width: 260px; }
+  #legend div { margin: 3px 0; }
+  #legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; }
+  #info { position: fixed; bottom: 10px; left: 10px; color: #999; }
+  .lbl { color: #fff; background: #0009; padding: 1px 5px; border-radius: 3px; font: 11px system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+  #labels { position: fixed; top: 0; left: 0; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="ui" class="panel">
+  <h4>Parts</h4>
+  <label>audio <select id="variant"></select></label>
+  <label><input type="checkbox" id="shell" checked> shell</label>
+  <label><input type="checkbox" id="base" checked> base plate</label>
+  <label><input type="checkbox" id="ghosts" checked> components</label>
+  <label><input type="checkbox" id="labels_on" checked> labels</label>
+  <label><input type="checkbox" id="pen" checked> pen for scale</label>
+  <label><input type="checkbox" id="explode"> explode</label>
+  <h4>Look</h4>
+  <label><input type="checkbox" id="env" checked> environment reflections</label>
+  <label><input type="checkbox" id="shadows" checked> shadows</label>
+  <label><input type="checkbox" id="layers" checked> 3D-print layer lines</label>
+  <label><input type="checkbox" id="table" checked> wooden table</label>
+  <label><input type="checkbox" id="grid"> grid (10 mm)</label>
+  <label><input type="checkbox" id="wire"> wireframe</label>
+  <label>shell <input type="color" id="shellColor" value="#e8a33c"> <select id="shellFinish"><option value="matte">matte PLA</option><option value="silk">silk PLA</option><option value="petg">PETG (glossy)</option></select></label>
+  <label>base <input type="color" id="baseColor" value="#2f2f33"></label>
+  <label>sun <input type="range" id="sunAz" min="0" max="360" value="300"> <span id="sunAzV"></span>°</label>
+  <label>exposure <input type="range" id="exposure" min="0.3" max="2" step="0.05" value="0.85"></label>
+  <label>shell opacity <input type="range" id="shellOpacity" min="0.1" max="1" step="0.05" value="1"></label>
+</div>
+<div id="legend" class="panel"></div>
+<div id="info">mm · drag to orbit · scroll to zoom · pen = Bic Cristal, 149 mm</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildPart } from './parts3d.js?v=__BUILD__';
+
+const BUILD = '__BUILD__'; // replaced by case.js when writing dist/, busts the CDN cache for out/*
+window.__paused = new URLSearchParams(location.search).get('paused') === '1';
+addEventListener('message', (e) => { if (typeof e.data?.render === 'boolean') { window.__paused = !e.data.render; window.__dirty = true; } });
+document.addEventListener('visibilitychange', () => { window.__dirty = true; });
+const ui = (id) => document.getElementById(id);
+const rad = (d) => d * Math.PI / 180;
+
+// ── renderer / scene ─────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1b1b1f);
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envMap = pmrem.fromScene(new RoomEnvironment(renderer), 0.04).texture;
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 1, 3000);
+camera.up.set(0, 0, 1);
+camera.position.set(-150, -210, 140);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(55, 50, 30);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI; // allow looking from below (hide the table first)
+
+// ── lights ───────────────────────────────────────────────────────
+const hemi = new THREE.HemisphereLight(0xcfd8ff, 0x3a2e22, 0.6);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff2e0, 1.9);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -200; sun.shadow.camera.right = 200;
+sun.shadow.camera.top = 200; sun.shadow.camera.bottom = -200;
+sun.shadow.camera.near = 50; sun.shadow.camera.far = 900;
+sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.3;
+sun.target.position.set(55, 55, 20);
+scene.add(sun, sun.target);
+const fill = new THREE.DirectionalLight(0xbfd4ff, 0.5); fill.position.set(200, 150, 120); scene.add(fill);
+function placeSun() {
+  const az = rad(+ui('sunAz').value), el = rad(38), r = 420;
+  sun.position.set(55 + r * Math.cos(el) * Math.cos(az), 55 + r * Math.cos(el) * Math.sin(az), r * Math.sin(el));
+  ui('sunAzV').textContent = ui('sunAz').value;
+}
+
+// ── procedural textures ──────────────────────────────────────────
+function canvasTex(size, draw, repeat) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  if (repeat) t.repeat.set(repeat, repeat);
+  return t;
+}
+// layer lines: one period of a soft ridge along v; uv.v is scaled to world mm / layer pitch
+const layerBump = canvasTex(64, (g, s) => {
+  for (let y = 0; y < s; y++) {
+    const v = 0.5 + 0.5 * Math.cos(2 * Math.PI * y / s);
+    g.fillStyle = `rgb(${v * 255 | 0},${v * 255 | 0},${v * 255 | 0})`; g.fillRect(0, y, s, 1);
+  }
+});
+// matte grain for the roughness channel
+const grain = canvasTex(256, (g, s) => {
+  const img = g.createImageData(s, s);
+  for (let i = 0; i < img.data.length; i += 4) { const v = 200 + Math.random() * 55; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0);
+}, 8);
+// wood: long grain along u with ring banding and knots-ish noise
+const wood = canvasTex(1024, (g, s) => {
+  g.fillStyle = '#9a6a3e'; g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 2600; i++) {
+    const y = Math.random() * s, w = 1 + Math.random() * 3, a = 0.05 + Math.random() * 0.18;
+    const dark = Math.random() < 0.6;
+    g.fillStyle = dark ? `rgba(70,40,18,${a})` : `rgba(230,190,130,${a * 0.8})`;
+    const x0 = Math.random() * s, len = s * (0.3 + Math.random() * 0.9);
+    g.fillRect(x0 - s, y, len, w); g.fillRect(x0, y, len, w);
+  }
+  for (let b = 0; b < 14; b++) { // plank seams
+    const y = (b * s / 14) | 0; g.fillStyle = 'rgba(40,22,10,0.55)'; g.fillRect(0, y, s, 2);
+  }
+}, 3);
+wood.colorSpace = THREE.SRGBColorSpace;
+const woodRough = canvasTex(256, (g, s) => {
+  const img = g.createImageData(s, s);
+  for (let i = 0; i < img.data.length; i += 4) { const v = 150 + Math.random() * 60; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+  g.putImageData(img, 0, 0);
+}, 6);
+
+// per-face planar UVs for STL meshes: u along a tangent, v along the print axis in mm/pitch
+function printUVs(geo, printAxis, pitch) {
+  const pos = geo.attributes.position, n = pos.count, uv = new Float32Array(n * 2);
+  const ax = ['x', 'y', 'z'];
+  for (let f = 0; f < n; f += 3) {
+    const a = new THREE.Vector3().fromBufferAttribute(pos, f), b = new THREE.Vector3().fromBufferAttribute(pos, f + 1), c = new THREE.Vector3().fromBufferAttribute(pos, f + 2);
+    const nrm = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    const dom = ['x', 'y', 'z'].reduce((m, k) => Math.abs(nrm[k]) > Math.abs(nrm[m]) ? k : m, 'x');
+    const vAxis = dom === printAxis ? ax.find(k => k !== dom) : printAxis;        // top/bottom faces: stripes too (top infill)
+    const uAxis = ax.find(k => k !== dom && k !== vAxis);
+    for (const [i, p] of [[f, a], [f + 1, b], [f + 2, c]]) { uv[2 * i] = p[uAxis] / 8; uv[2 * i + 1] = p[vAxis] / pitch; }
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
+// ── materials ────────────────────────────────────────────────────
+const finishes = {
+  matte: { roughness: 0.75, clearcoat: 0, metalness: 0, sheen: 0.3, bumpScale: 0.12 },
+  silk:  { roughness: 0.35, clearcoat: 0.2, metalness: 0.25, sheen: 0, bumpScale: 0.06 },
+  petg:  { roughness: 0.22, clearcoat: 0.9, metalness: 0, sheen: 0, bumpScale: 0.05 },
+};
+const plastic = (color) => new THREE.MeshPhysicalMaterial({ color, roughnessMap: grain, bumpMap: layerBump, envMapIntensity: 0.9, side: THREE.DoubleSide });
+const mats = { shell: plastic(0xe8a33c), base: plastic(0x2f2f33) };
+function applyFinish() {
+  const f = finishes[ui('shellFinish').value];
+  for (const [k, m] of Object.entries(mats)) {
+    const ff = k === 'base' ? finishes.matte : f;
+    Object.assign(m, { roughness: ff.roughness, clearcoat: ff.clearcoat, clearcoatRoughness: 0.25, metalness: ff.metalness, sheen: ff.sheen, sheenColor: new THREE.Color(0xffffff) });
+    m.bumpScale = ui('layers').checked ? ff.bumpScale : 0;
+    m.bumpMap = ui('layers').checked ? layerBump : null;
+    m.wireframe = ui('wire').checked;
+    m.needsUpdate = true;
+  }
+  mats.shell.color.set(ui('shellColor').value);
+  mats.base.color.set(ui('baseColor').value);
+  const op = +ui('shellOpacity').value;
+  mats.shell.transparent = op < 1; mats.shell.opacity = op; mats.shell.depthWrite = op >= 0.5;
+}
+
+// ── STL parts (per audio variant) ─────────────────────────────────
+const VARIANTS = (() => { try { return JSON.parse('__VARIANTS__'); } catch { return { microbit: 'micro:bit speaker module', m5player: 'M5 Audio Player Unit' }; } })();
+const loader = new STLLoader();
+const meshes = {};
+const printAxis = { shell: 'y', base: 'z' };   // shell prints on its back wall, base flat
+async function loadParts(variant) {
+  for (const name of ['shell', 'base']) {
+    const geo = await loader.loadAsync(`out/${variant}/${name}.stl?v=${BUILD}`);
+    geo.computeVertexNormals();
+    printUVs(geo, printAxis[name], 0.28);
+    if (meshes[name]) { scene.remove(meshes[name]); meshes[name].geometry.dispose(); }
+    meshes[name] = new THREE.Mesh(geo, mats[name]);
+    meshes[name].castShadow = meshes[name].receiveShadow = true;
+    scene.add(meshes[name]);
+  }
+}
+
+// ── table / grid ─────────────────────────────────────────────────
+const table = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ map: wood, roughnessMap: woodRough, roughness: 0.8, metalness: 0, envMapIntensity: 0.3 }));
+table.position.set(55, 55, -0.05); table.receiveShadow = true; scene.add(table);
+const shadowOnly = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.ShadowMaterial({ opacity: 0.45 }));
+shadowOnly.position.copy(table.position); shadowOnly.receiveShadow = true; scene.add(shadowOnly);
+const grid = new THREE.GridHelper(300, 30, 0x666666, 0x444444).rotateX(Math.PI / 2); grid.position.z = 0.1; scene.add(grid);
+
+// ── reference parts (per audio variant) ───────────────────────────
+const ghosts = new THREE.Group(); scene.add(ghosts);
+const labels = [];
+const legend = ui('legend');
+async function loadGhosts(variant) {
+  const layout = await (await fetch(`out/${variant}/layout.json?v=${BUILD}`)).json();
+  for (const l of labels) l.element.remove();   // nested CSS2DObjects don't get 'removed' from Group.clear()
+  ghosts.clear(); labels.length = 0; legend.innerHTML = '';
+  if (layout.fit) {
+    const bad = layout.fit.parts.filter(p => p.intrusion_mm3 > 0.5).length + layout.fit.overlaps.length;
+    const row = document.createElement('div');
+    row.innerHTML = bad ? `<b style="color:#ef5350">fit: ${bad} collision(s)</b>` : `<span style="color:#9ccc65">fit: all parts clear, ${layout.fit.pad} mm clearance</span>`;
+    legend.appendChild(row);
+  }
+  for (const p of layout.parts) {
+    const [x, y, z, w, d, h] = p.box;
+    const m = buildPart(p);
+    m.position.set(x, y, z);
+    const anchor = new THREE.Object3D(); anchor.position.set(w / 2, d / 2, h / 2); m.add(anchor);
+    let holder = m;
+    if (p.slope) {
+      holder = new THREE.Group(); holder.add(m);
+      holder.rotation.x = rad(layout.tiltSlopeFrame.rotX); holder.position.z = layout.tiltSlopeFrame.originZ;
+    } else if (p.deck) {
+      holder = new THREE.Group(); holder.add(m);
+      holder.rotation.x = -rad(layout.deck.lean);
+      holder.position.set((layout.outer[0] - layout.deck.w) / 2, layout.deck.y0, layout.deck.zb);
+    }
+    const el = document.createElement('div'); el.className = 'lbl'; el.textContent = p.name.replace(/ \(.*/, '');
+    const lbl = new CSS2DObject(el); anchor.add(lbl); labels.push(lbl);
+    ghosts.add(holder);
+    const row = document.createElement('div');
+    row.innerHTML = `<i style="background:#${p.color.toString(16).padStart(6, '0')}"></i>${p.name}`;
+    legend.appendChild(row);
+  }
+}
+const variantSel = ui('variant');
+for (const [k, label] of Object.entries(VARIANTS)) { const o = document.createElement('option'); o.value = k; o.textContent = label; variantSel.appendChild(o); }
+async function loadVariant() { await Promise.all([loadParts(variantSel.value), loadGhosts(variantSel.value)]); update(); }
+
+// ── pen (Bic Cristal, 149 mm) ────────────────────────────────────
+const pen = new THREE.Group();
+let penLabel;
+{
+  const barrelMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 0.85, thickness: 3, roughness: 0.15, ior: 1.45, envMapIntensity: 1 });
+  const blue = new THREE.MeshPhysicalMaterial({ color: 0x1b4fd1, roughness: 0.3, clearcoat: 0.6 });
+  const ink = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 118, 12), new THREE.MeshStandardMaterial({ color: 0x0e1a4a, roughness: 0.6 }));
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 120, 6), barrelMat);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 40, 24), blue);
+  const clip = new THREE.Mesh(new THREE.BoxGeometry(2, 36, 1.5), blue);
+  const plug = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 6, 24), blue);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(3, 10, 24), new THREE.MeshStandardMaterial({ color: 0xc9a35c, metalness: 0.9, roughness: 0.35 }));
+  barrel.position.y = 70; ink.position.y = 70; cap.position.y = 129; clip.position.set(0, 125, 5); plug.position.y = 147; tip.position.y = 5; tip.rotation.x = Math.PI;
+  for (const m of [ink, barrel, cap, clip, plug, tip]) { m.castShadow = true; pen.add(m); }
+  pen.position.set(-18, -20, 4.6);   // CylinderGeometry axis = world Y (along the case depth); clip on top
+  const el = document.createElement('div'); el.className = 'lbl'; el.textContent = 'pen 149 mm';
+  const lbl = new CSS2DObject(el); lbl.position.set(0, 75, 6); pen.add(lbl); penLabel = lbl;
+}
+scene.add(pen);
+
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.setSize(innerWidth, innerHeight);
+labelRenderer.domElement.id = 'labels';
+document.body.appendChild(labelRenderer.domElement);
+
+// ── UI ───────────────────────────────────────────────────────────
+function update() {
+  window.__dirty = true;
+  meshes.shell.visible = ui('shell').checked;
+  meshes.base.visible = ui('base').checked;
+  ghosts.visible = ui('ghosts').checked;
+  pen.visible = ui('pen').checked;
+  const e = ui('explode').checked;
+  meshes.shell.position.z = e ? 40 : 0;
+  meshes.base.position.z = e ? -20 : 0;
+  for (const l of labels) l.visible = ui('labels_on').checked && ghosts.visible;
+  penLabel.visible = ui('labels_on').checked && pen.visible;
+  scene.environment = ui('env').checked ? envMap : null;
+  renderer.shadowMap.enabled = ui('shadows').checked;
+  shadowOnly.visible = ui('shadows').checked;
+  table.visible = ui('table').checked;
+  scene.background.set(ui('table').checked ? 0x2a2a30 : 0x1b1b1f);
+  grid.visible = ui('grid').checked;
+  renderer.toneMappingExposure = +ui('exposure').value;
+  applyFinish();
+  placeSun();
+  for (const m of Object.values(mats)) m.needsUpdate = true;
+}
+for (const el of document.querySelectorAll('#ui input, #ui select')) el.oninput = el.onchange = update;
+variantSel.onchange = loadVariant;
+// embedded in the site: variant comes from the parent page
+const embedded = new URLSearchParams(location.search).get('embed') === '1';
+if (embedded) {
+  variantSel.closest('label').style.display = 'none';
+  addEventListener('message', (e) => { if (e.data?.variant && VARIANTS[e.data.variant]) { variantSel.value = e.data.variant; loadVariant(); } });
+  const v = new URLSearchParams(location.search).get('variant'); if (v && VARIANTS[v]) variantSel.value = v;
+}
+await loadVariant();
+
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); labelRenderer.setSize(innerWidth, innerHeight); window.__dirty = true; });
+window.__view = (pos, target, flags = {}) => {
+  camera.position.set(...pos); controls.target.set(...target);
+  for (const [id, v] of Object.entries(flags)) { const el = ui(id); if (el.type === 'checkbox') el.checked = v; else el.value = v; }
+  update(); controls.update();
+};
+// render on demand: a frame is drawn only while the camera is moving (damping) or after something changed;
+// the parent page sets `window.__paused` while another tab is shown (listener registered at the top of this module).
+window.__dirty = true;
+controls.addEventListener('change', () => { window.__dirty = true; });
+const frame = () => {
+  if (window.__paused) return;
+  const moved = controls.update();
+  if (moved || window.__dirty) { window.__dirty = false; renderer.render(scene, camera); labelRenderer.render(scene, camera); }
+};
+renderer.setAnimationLoop(frame);
+window.__ready = true;
+</script>
+</body>
+</html>

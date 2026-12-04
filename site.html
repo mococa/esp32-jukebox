@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DIY Yoto jukebox</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/@highlightjs/cdn-assets@11.9.0/styles/github-dark.min.css">
+<style>
+  :root { --bg: #15161a; --panel: #1f2026; --line: #2e3037; --fg: #e6e6e6; --muted: #9a9ca3; --accent: #e8a33c; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 16px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header select { color-scheme: dark; background: #2a2b32; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; }
+  nav { display: flex; gap: 2px; margin-left: auto; }
+  nav button { background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; font: inherit; cursor: pointer; }
+  nav button.active { color: var(--fg); border-bottom-color: var(--accent); }
+  main { flex: 1; min-height: 0; position: relative; }
+  .tab { position: absolute; inset: 0; display: none; overflow: auto; }
+  .tab.active { display: block; }
+  .tab:not(.active) { display: none !important; }
+  iframe { width: 100%; height: 100%; border: 0; display: block; }
+  /* components */
+  #components { display: grid; grid-template-columns: 1fr 340px; height: 100%; }
+  #schematic { overflow: auto; padding: 10px; }
+  #schematic svg { width: 100%; height: auto; max-height: calc(100vh - 80px); }
+  #side { border-left: 1px solid var(--line); padding: 12px 14px; overflow: auto; font-size: 13px; }
+  #side h3 { margin: 10px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  .wire { cursor: pointer; }
+  .wire.dim { opacity: 0.12; }
+  .pinlbl { font: 9px system-ui, sans-serif; fill: #ddd; }
+  .partlbl { font: 600 11px system-ui, sans-serif; fill: #fff; }
+  .note { font: 10px system-ui, sans-serif; fill: var(--muted); }
+  /* file viewers */
+  .files { display: grid; grid-template-columns: 220px 1fr; height: 100%; }
+  .files ul { list-style: none; margin: 0; padding: 8px 0; border-right: 1px solid var(--line); overflow: auto; }
+  .files li { padding: 6px 14px; cursor: pointer; color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; white-space: nowrap; }
+  .files li.active { color: var(--fg); background: #2a2b32; }
+  .files .view { overflow: auto; position: relative; }
+  .files pre { margin: 0; padding: 14px 16px; font-size: 12.5px; line-height: 1.45; min-height: 100%; box-sizing: border-box; }
+  .files .bar { position: sticky; top: 0; display: flex; gap: 8px; align-items: center; padding: 6px 12px; background: #1b1c21; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); z-index: 1; }
+  .files .bar button, .pill { background: #2a2b32; color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; font: inherit; cursor: pointer; }
+  .intro { padding: 10px 16px; color: var(--muted); border-bottom: 1px solid var(--line); font-size: 13px; }
+  .intro code { color: var(--fg); }
+</style>
+</head>
+<body>
+<header>
+  <h1>DIY Yoto jukebox</h1>
+  <label>audio <select id="variant"></select></label>
+  <nav>
+    <button data-tab="view3d" class="active">3D</button>
+    <button data-tab="components">Components</button>
+    <button data-tab="wokwi">Wokwi</button>
+    <button data-tab="code">Code</button>
+  </nav>
+</header>
+<main>
+  <section class="tab active" id="view3d"><iframe id="viewer" title="3D case viewer"></iframe></section>
+  <section class="tab" id="components">
+    <div id="schematic"></div>
+    <aside id="side"></aside>
+  </section>
+  <section class="tab" id="wokwi">
+    <div class="intro" id="wokwiIntro"></div>
+    <div class="files" style="height: calc(100% - 42px)"><ul id="wokwiList"></ul><div class="view"><div class="bar"><span id="wokwiName"></span><button id="wokwiCopy">copy</button><a id="wokwiRaw" class="pill" target="_blank">raw</a></div><pre><code id="wokwiCode"></code></pre></div></div>
+  </section>
+  <section class="tab" id="code">
+    <div class="intro" id="codeIntro"></div>
+    <div class="files" style="height: calc(100% - 42px)"><ul id="codeList"></ul><div class="view"><div class="bar"><span id="codeName"></span><button id="codeCopy">copy</button><a id="codeRaw" class="pill" target="_blank">raw</a></div><pre><code id="codeCode"></code></pre></div></div>
+  </section>
+</main>
+<script src="https://unpkg.com/@highlightjs/cdn-assets@11.9.0/highlight.min.js"></script>
+<script src="https://unpkg.com/@highlightjs/cdn-assets@11.9.0/languages/ini.min.js"></script>
+<script type="module">
+const BUILD = '__BUILD__';
+const site = await (await fetch(`site.json?v=${BUILD}`)).json();
+const $ = (id) => document.getElementById(id);
+const variantSel = $('variant');
+for (const [k, v] of Object.entries(site.variants)) { const o = document.createElement('option'); o.value = k; o.textContent = v.label; variantSel.appendChild(o); }
+const params = new URLSearchParams(location.search);
+if (params.get('variant') && site.variants[params.get('variant')]) variantSel.value = params.get('variant');
+
+// tabs
+for (const b of document.querySelectorAll('nav button')) b.onclick = () => {
+  document.querySelectorAll('nav button, .tab').forEach(e => e.classList.remove('active'));
+  b.classList.add('active'); $(b.dataset.tab).classList.add('active');
+  viewer.contentWindow?.postMessage({ render: b.dataset.tab === 'view3d' }, '*');   // stop the WebGL loop while hidden
+  history.replaceState(null, '', `?variant=${variantSel.value}&tab=${b.dataset.tab}`);
+};
+if (params.get('tab')) document.querySelector(`nav button[data-tab="${params.get('tab')}"]`)?.click();
+
+// 3D: the viewer in an iframe, variant pushed via postMessage
+const viewer = $('viewer');
+viewer.src = `viewer.html?embed=1&variant=${variantSel.value}&paused=${document.querySelector('nav button.active').dataset.tab === 'view3d' ? 0 : 1}&v=${BUILD}`;
+viewer.onload = () => viewer.contentWindow.postMessage({ render: document.querySelector('nav button.active').dataset.tab === 'view3d' }, '*');
+
+// ── 2D components view: breadboard + jumpers (Fritzing-style) ─────────────
+// 400-pt breadboard: 30 columns × rows a–e / f–j, power rails top (+ −) and bottom (+ −).
+// ESP32 DevKitC straddles the channel, USB at the left: top header in row b (free hole: a), bottom header in row i (free: j).
+const TOP_HDR = ['5V', 'CMD', 'D3', 'D2', '13', 'GND', '12', '14', '27', '26', '25', '33', '32', '35', '34', 'VN', 'VP', 'EN', '3V3'];
+const BOT_HDR = ['CLK', 'D0', 'D1', '15', '2', '0', '4', '16', '17', '5', '18', '19', 'GND2', '21', 'RX0', 'TX0', '22', '23', 'GND3'];
+const BB = { x: 210, y: 215, pitch: 20, cols: 30, espCol0: 3 };
+const ROWY = { rt1: 0, rt2: 1, a: 3, b: 4, c: 5, d: 6, e: 7, f: 9, g: 10, h: 11, i: 12, j: 13, rb1: 15, rb2: 16 };   // row → pitch units
+const hole = (col, row) => ({ x: BB.x + 10 + col * BB.pitch, y: BB.y + 10 + ROWY[row] * BB.pitch });
+const espHole = (pin) => { let i = TOP_HDR.indexOf(pin); if (i >= 0) return hole(BB.espCol0 + i, 'a'); i = BOT_HDR.indexOf(pin); return i >= 0 ? hole(BB.espCol0 + i, 'j') : null; };
+const LED_COL = { R: 25, COM: 26, G: 27, B: 28 };                   // LED legs in row h; resistors bridge the channel at the same columns
+const RES_COL = { r1: 25, r2: 27, r3: 28 };
+const RAIL = { '3V3': 'rt1', 'GNDT': 'rt2', '5V': 'rb1', 'GNDB': 'rb2' };
+const KIND_COLORS = { rc522: '#1e4fa3', m5unit: '#eeeeee', speakerModule: '#1b7a3e', usbSpeaker: '#2b2b2b', jack: '#6a1b9a', sdModule: '#b3202a', pot: '#555', rocker: '#333' };
+const KIND_TEXT = { m5unit: '#222' };
+const PLACE = {   // off-board modules [x, y, w, h], pins along the side given in hardware.js
+  rfid: [60, 20, 230, 100], player: [870, 20, 220, 90], spk: [870, 300, 220, 90], usbspk: [870, 300, 220, 90], pjack: [870, 420, 220, 60], sd: [870, 160, 220, 110], pot: [20, 330, 150, 90], sw: [880, 520, 200, 80],
+};
+function drawComponents(v) {
+  const pinPos = {};
+  let svg = `<svg viewBox="0 0 1100 640" xmlns="http://www.w3.org/2000/svg" font-family="system-ui">`;
+  // breadboard body
+  const bw = BB.cols * BB.pitch + 20, bh = 17 * BB.pitch + 20;
+  svg += `<rect x="${BB.x}" y="${BB.y}" width="${bw}" height="${bh}" rx="6" fill="#efeee6" stroke="#bbb"/>`;
+  svg += `<rect x="${BB.x}" y="${hole(0, 'e').y + 10}" width="${bw}" height="${BB.pitch}" fill="#e2e0d6"/>`;   // channel
+  for (const [row, col, lbl] of [['rt1', '#d32f2f', '+'], ['rt2', '#1565c0', '−'], ['rb1', '#d32f2f', '+'], ['rb2', '#1565c0', '−']]) {
+    const y = hole(0, row).y; svg += `<line x1="${BB.x + 14}" y1="${y + (lbl === '+' ? -8 : 8)}" x2="${BB.x + bw - 14}" y2="${y + (lbl === '+' ? -8 : 8)}" stroke="${col}" stroke-width="2"/><text x="${BB.x + 4}" y="${y + 4}" font-size="11" fill="${col}">${lbl}</text>`;
+  }
+  for (let c = 0; c < BB.cols; c++) for (const r of Object.keys(ROWY)) {
+    if (r.startsWith('r') && c % 6 === 5) continue;              // rail gaps every 5 holes
+    const { x, y } = hole(c, r); svg += `<circle cx="${x}" cy="${y}" r="2.6" fill="#333"/>`;
+  }
+  for (let c = 0; c < BB.cols; c += 5) svg += `<text x="${hole(c, 'a').x}" y="${BB.y + 48}" font-size="8" fill="#888" text-anchor="middle">${c + 1}</text>`;
+  // ESP32 across the channel (USB at the left); header pins in rows b and i
+  const ex0 = hole(BB.espCol0, 'b').x - 12, ey0 = hole(0, 'b').y - 6, ew = 19 * BB.pitch + 4, eh = hole(0, 'i').y - hole(0, 'b').y + 12;
+  svg += `<rect x="${ex0}" y="${ey0}" width="${ew}" height="${eh}" rx="4" fill="#1d1d1d" stroke="#000"/>`;
+  svg += `<rect x="${ex0 + ew - 86}" y="${ey0 + 24}" width="70" height="${eh - 48}" rx="3" fill="#cfcfcf"/><text x="${ex0 + ew - 51}" y="${ey0 + eh / 2 + 4}" font-size="10" text-anchor="middle" fill="#222">ESP32</text>`;
+  svg += `<rect x="${ex0 - 10}" y="${ey0 + eh / 2 - 12}" width="18" height="24" rx="3" fill="#9e9e9e"/><text x="${ex0 - 1}" y="${ey0 + eh / 2 + 3}" font-size="7" text-anchor="middle" fill="#111">USB</text>`;
+  TOP_HDR.forEach((p, i) => { const h = hole(BB.espCol0 + i, 'b'); svg += `<rect x="${h.x - 3}" y="${h.y - 3}" width="6" height="6" fill="#d4af37"/><text x="${h.x}" y="${h.y + 16}" font-size="7" fill="#ddd" text-anchor="middle" transform="rotate(-90 ${h.x} ${h.y + 16})">${p}</text>`; });
+  BOT_HDR.forEach((p, i) => { const h = hole(BB.espCol0 + i, 'i'); svg += `<rect x="${h.x - 3}" y="${h.y - 3}" width="6" height="6" fill="#d4af37"/><text x="${h.x}" y="${h.y - 8}" font-size="7" fill="#ddd" text-anchor="start" transform="rotate(-90 ${h.x} ${h.y - 8})">${p.replace(/GND\d/, 'GND')}</text>`; });
+  // LED + resistors on the board (lower half, columns 25–28)
+  const hasLed = v.parts.some(p => p.id === 'led');
+  if (hasLed) {
+    for (const [leg, c] of Object.entries(LED_COL)) { const h = hole(c, 'h'); pinPos[`led:${leg}`] = { ...h, side: 'b' }; svg += `<line x1="${h.x}" y1="${h.y}" x2="${h.x}" y2="${h.y - 26}" stroke="#aaa" stroke-width="2"/>`; }
+    const lc = hole(26.5, 'g'); svg += `<circle cx="${lc.x}" cy="${lc.y - 22}" r="13" fill="#e9e9e9" stroke="#999" opacity=".9"/><text x="${lc.x}" y="${lc.y - 18}" font-size="9" text-anchor="middle" fill="#333">RGB</text>`;
+    for (const [rid, c] of Object.entries(RES_COL)) {
+      const top = hole(c, 'e'), bot = hole(c, 'f');
+      svg += `<line x1="${top.x}" y1="${top.y}" x2="${bot.x}" y2="${bot.y}" stroke="#999" stroke-width="2"/><rect x="${top.x - 5}" y="${top.y + 2}" width="10" height="16" rx="2" fill="#d8c08a" stroke="#8a6d3b"/>`;
+      for (const [yy, col] of [[5, '#d32f2f'], [8, '#d32f2f'], [11, '#8a4b08']]) svg += `<rect x="${top.x - 5}" y="${top.y + yy}" width="10" height="2" fill="${col}"/>`;
+      pinPos[`${rid}:1`] = { ...hole(c, 'a'), side: 'board' }; pinPos[`${rid}:2`] = { ...hole(c, 'f'), side: 'board' };
+    }
+  }
+  // off-board modules
+  for (const p of v.parts.filter(p => PLACE[p.id])) {
+    const [x, y, w, h] = PLACE[p.id];
+    svg += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${KIND_COLORS[p.kind] ?? '#555'}" stroke="#000" stroke-opacity=".4"/>`;
+    const bySide = { l: [], r: [], t: [], b: [] }; for (const q of p.pins) bySide[q.side].push(q);
+    const lblY = bySide.t.length ? y + h - 10 : y + 18;
+    svg += `<text class="partlbl" x="${x + w / 2}" y="${lblY}" text-anchor="middle" style="fill:${KIND_TEXT[p.kind] ?? '#fff'}">${p.short ?? p.label}</text>`;
+    for (const [side, pins] of Object.entries(bySide)) pins.forEach((q, i) => {
+      const n = pins.length; let px, py, lx, ly, anchor = 'middle';
+      if (side === 'l' || side === 'r') { py = y + h * (i + 1) / (n + 1); px = side === 'l' ? x : x + w; lx = side === 'l' ? x + 8 : x + w - 8; ly = py + 3; anchor = side === 'l' ? 'start' : 'end'; }
+      else { px = x + w * (i + 1) / (n + 1); py = side === 't' ? y : y + h; lx = px; ly = side === 't' ? y + 14 : y + h - 6; }
+      pinPos[`${p.id}:${q.name}`] = { x: px, y: py, side };
+      svg += `<circle cx="${px}" cy="${py}" r="3.5" fill="#fff" stroke="#000"/><text class="pinlbl" x="${lx}" y="${ly}" text-anchor="${anchor}" style="fill:${KIND_TEXT[p.kind] ?? '#ddd'}">${q.name}</text>`;
+    });
+  }
+  // jumper: curved wire between two points
+  const jumper = (a, b, color, net, title, dash = '') => {
+    const dx = b.x - a.x, dy = b.y - a.y, bend = Math.min(60, Math.hypot(dx, dy) * 0.35);
+    const c1 = { x: a.x + (a.side === 'l' ? -bend : a.side === 'r' ? bend : 0), y: a.y + (a.side === 't' ? -bend : a.side === 'b' ? bend : a.side === 'board' ? -bend : 0) };
+    const c2 = { x: b.x + (b.side === 'l' ? -bend : b.side === 'r' ? bend : 0), y: b.y + (b.side === 't' ? -bend : b.side === 'b' ? bend : b.side === 'board' ? -bend : 0) };
+    return `<path class="wire" data-net="${net}" d="M${a.x} ${a.y} C${c1.x} ${c1.y} ${c2.x} ${c2.y} ${b.x} ${b.y}" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round"${dash}><title>${title}</title></path>`;
+  };
+  const railHole = (rail, nearX) => { let c = Math.round((nearX - BB.x - 10) / BB.pitch); c = Math.max(0, Math.min(BB.cols - 1, c)); if (c % 6 === 5) c--; return { ...hole(c, RAIL[rail]), side: 'board' }; };
+  const resolve = (ref) => { const [pid, pin] = ref.split(':'); if (pid === 'esp') { const h = espHole(pin); return h ? { ...h, side: 'board' } : null; } return pinPos[ref] ?? null; };
+  let wires = '';
+  for (const n of v.nets) {
+    const title = `${n.name}${n.note ? ' — ' + n.note : ''}: ${n.pins.join(' ↔ ')}`;
+    const dash = n.kind === 'audio' ? ' stroke-dasharray="7 5"' : '';
+    if (n.kind === 'power') {                       // via a rail: one jumper from the source pin to the rail, one per module pin
+      const rail = n.name.startsWith('3V3') ? '3V3' : n.name.startsWith('5V') ? '5V' : n.pins[0].includes('GND2') || n.pins.some(p => /spk|sd|player/.test(p)) ? 'GNDB' : 'GNDT';
+      for (const ref of n.pins) { const a = resolve(ref); if (!a) continue; wires += jumper(a, railHole(rail, a.x), n.color, n.name, title); }
+      continue;
+    }
+    for (let i = 1; i < n.pins.length; i++) {
+      const a = resolve(n.pins[i - 1]), b = resolve(n.pins[i]);
+      if (!a || !b) continue;
+      if (/^r\d:2$/.test(n.pins[i - 1]) && n.pins[i].startsWith('led:')) continue;   // same breadboard column: no wire
+      wires += jumper(a, b, n.color, n.name, title, dash);
+    }
+  }
+  svg += wires;
+  if (v.external) svg += `<text class="note" x="1080" y="630" text-anchor="end">${v.external}</text>`;
+  svg += `<text class="note" x="20" y="630">400-pt breadboard · ESP32 in rows b/i, one free hole per pin (a/j) · rails: top + = 3V3, − = GND · bottom + = 5V, − = GND · LED + 220 Ω on columns 25–28 · dashed = audio cable</text></svg>`;
+  $('schematic').innerHTML = svg;
+  $('side').innerHTML = `
+    <h3>Firmware</h3><div>${v.firmwareLabel}</div>
+    <h3>Nets</h3><table>${v.nets.map(n => `<tr data-net="${n.name}"><td><span class="sw" style="background:${n.color}"></span>${n.name}</td><td>${n.pins.map(p => p.replace(':', ' ')).join(' → ')}</td></tr>`).join('')}</table>
+    <h3>Bill of materials (ex-VAT)</h3><table>${v.bom.map(b => `<tr><td>${b.label}</td><td>${b.ref}</td><td class="num">${b.price.toFixed(2)} €</td></tr>`).join('')}<tr><th colspan="2">Total</th><th class="num">${v.total.toFixed(2)} €</th></tr></table>
+    <p style="color:var(--muted)">Plus: blank NFC cards, USB-C cable + 5 V/2 A supply, the printed case (~138 g PLA).</p>`;
+  for (const w of document.querySelectorAll('.wire, #side tr[data-net]')) {
+    w.onmouseenter = () => document.querySelectorAll('.wire').forEach(x => x.classList.toggle('dim', x.dataset.net !== w.dataset.net));
+    w.onmouseleave = () => document.querySelectorAll('.wire').forEach(x => x.classList.remove('dim'));
+  }
+}
+
+// ── file viewers ──────────────────────────────────────────────────
+function fileViewer(prefix, files, rawBase) {
+  const list = $(prefix + 'List'), code = $(prefix + 'Code'), name = $(prefix + 'Name'), raw = $(prefix + 'Raw');
+  list.innerHTML = '';
+  const show = (k) => {
+    for (const li of list.children) li.classList.toggle('active', li.dataset.k === k);
+    name.textContent = k; raw.href = `${rawBase}/${k}?v=${BUILD}`;
+    const lang = k.endsWith('.cpp') || k.endsWith('.h') || k.endsWith('.c') ? 'cpp' : k.endsWith('.json') ? 'json' : k.endsWith('.ini') || k.endsWith('.toml') ? 'ini' : 'yaml';
+    delete code.dataset.highlighted;                      // hljs refuses to re-highlight an element it already did
+    code.className = `language-${lang}`; code.textContent = files[k]; hljs.highlightElement(code);
+    $(prefix + 'Copy').onclick = () => navigator.clipboard.writeText(files[k]);
+  };
+  for (const k of Object.keys(files)) { const li = document.createElement('li'); li.dataset.k = k; li.textContent = k; li.onclick = () => show(k); list.appendChild(li); }
+  show(Object.keys(files)[0]);
+}
+
+function render() {
+  const key = variantSel.value, v = site.variants[key];
+  viewer.contentWindow?.postMessage({ variant: key }, '*');
+  drawComponents(v);
+  $('wokwiIntro').innerHTML = `Wokwi project for <b>${v.label}</b>: paste <code>diagram.json</code> into a new ESP32 project, add <code>wokwi.toml</code> for the CLI (<code>wokwi-cli . --scenario test/card.test.yaml</code>). The RC522 has no automation control in Wokwi, so the <code>wokwi</code> PlatformIO env adds a serial hook: <code>CARD &lt;hex&gt;</code>.${v.firmware === 'm5' ? ' The N9301 player is a small custom chip (<code>chips/</code>) that logs frames and answers state queries.' : ''}`;
+  fileViewer('wokwi', v.wokwi, `wokwi/${key}`);
+  $('codeIntro').innerHTML = `Firmware <b>${v.firmwareLabel}</b> (PlatformIO, <code>pio run</code>). Pins come from <code>pins.h</code>, generated from the same wiring table as the Components tab.`;
+  fileViewer('code', v.code, `firmware/${v.firmware}`);
+  history.replaceState(null, '', `?variant=${key}&tab=${document.querySelector('nav button.active').dataset.tab}`);
+}
+variantSel.onchange = render;
+render();
+window.__siteReady = true;
+</script>
+</body>
+</html>

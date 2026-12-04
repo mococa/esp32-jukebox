@@ -1,0 +1,15 @@
+name: 'Jukebox: card plays a track, same card ignored while playing, rocker stops'
+version: 1
+author: jukebox
+steps:
+  - wait-serial: '[SYSTEM] Initialisation complete.'
+  - delay: 5500ms                       # N9301 power-on grace
+  - write-serial: "CARD 04A1B2C3\n"
+  - wait-serial: 'card 04A1B2C3 -> /04A1B2C3.mp3'
+  - delay: 1500ms
+  - write-serial: "CARD 04a1b2c3\n"     # same card: must not restart
+  - delay: 1000ms
+  - set-control: { part-id: pot1, name: position, value: 0.5 }
+  - delay: 1500ms
+  - set-control: { part-id: sw, name: value, value: 1 }
+  - wait-serial: '-> off'

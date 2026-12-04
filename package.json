@@ -1,0 +1,21 @@
+{
+  "name": "jukebox-case",
+  "module": "case.js",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "case": "bun case.js",
+    "build": "bun build.js",
+    "serve": "python3 -m http.server 8765 --directory dist",
+    "typecheck": "bun check"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  },
+  "dependencies": {
+    "manifold-3d": "^3.5.5"
+  }
+}
