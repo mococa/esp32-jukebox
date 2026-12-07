@@ -1,11 +1,11 @@
 {
   "name": "jukebox-case",
-  "module": "case.js",
+  "module": "src/case.js",
   "type": "module",
   "private": true,
   "scripts": {
-    "case": "bun case.js",
-    "build": "bun build.js",
+    "case": "bun src/case.js",
+    "build": "bun src/build.js",
     "serve": "python3 -m http.server 8765 --directory dist",
     "typecheck": "bun check"
   },

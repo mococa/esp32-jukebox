@@ -1,4 +1,4 @@
-// `bun build.js` → dist/: 3D viewer (case.js), components data, Wokwi projects, firmware sources, tabbed site.
+// `bun src/build.js` → dist/: 3D viewer (case.js), components data, Wokwi projects, firmware sources, tabbed site.
 import { VARIANT_LABELS } from './case.js';
 import { HARDWARE, FIRMWARES, wokwiDiagram } from './hardware.js';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
@@ -42,5 +42,5 @@ for (const [variant, hw] of Object.entries(HARDWARE)) {
   for (const [k, v] of Object.entries(code)) writeFileSync(`dist/firmware/${fw}/${k}`, v);
 }
 writeFileSync('dist/site.json', JSON.stringify(site));
-writeFileSync('dist/index.html', readFileSync('site.html', 'utf8').replaceAll('__BUILD__', build));
+writeFileSync('dist/index.html', readFileSync('src/site.html', 'utf8').replaceAll('__BUILD__', build));
 console.log(JSON.stringify({ build, variants: Object.keys(site.variants), firmwares: Object.keys(FIRMWARES) }));

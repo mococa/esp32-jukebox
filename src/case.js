@@ -1,4 +1,4 @@
-// DIY Yoto-style jukebox case. Parametric, deterministic: `bun case.js` → out/<variant>/{shell,base}.stl (mm) + layout.json,
+// DIY Yoto-style jukebox case. Parametric, deterministic: `bun src/case.js` → out/<variant>/{shell,base}.stl (mm) + layout.json,
 // plus dist/ (static viewer site). Two printed parts, no screws: `shell` (walls + sloped top) and `base` (snap-in bottom plate).
 // Print: shell on its BACK wall (no supports), base flat. PETG or PLA, 0.2 mm layers, 3 walls.
 import Module from 'manifold-3d';
@@ -294,9 +294,9 @@ for (const [variant, V] of Object.entries(VARIANTS)) {
     mkdirSync(`dist/out/${variant}`, { recursive: true });
     for (const f of files) writeFileSync(`dist/out/${variant}/${f}`, readFileSync(`out/${variant}/${f}`));
   }
-  writeFileSync('dist/viewer.html', readFileSync('viewer.html', 'utf8')
+  writeFileSync('dist/viewer.html', readFileSync('src/viewer.html', 'utf8')
     .replaceAll('__BUILD__', build).replace('__VARIANTS__', JSON.stringify(variants)));
-  writeFileSync('dist/parts3d.js', readFileSync('parts3d.js'));
+  writeFileSync('dist/parts3d.js', readFileSync('src/parts3d.js'));
   report.build = build;
 }
 console.log(JSON.stringify(report, null, 1));
