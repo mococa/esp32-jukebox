@@ -113,7 +113,7 @@ The same card left on the reader does not restart the track.
 src/case.js     geometry: parameters, shell, base, fits, STL export  → out/<variant>/
 src/viewer.html 3D viewer (three.js): PBR shell, detailed component models, ghosts, fit verdict
 src/parts3d.js  one builder per component (RC522, ESP32, M5 unit, speaker, pot, rocker, cards…)
-src/site.html   the tabbed site: 3D · Components · Wokwi · Code
+src/index.html  the tabbed site: 3D · Components · Wokwi · Code
 src/build.js    writes dist/: site, variants, Wokwi projects, firmware sources, pins
 src/hardware.js parts, nets, pins: the wiring single source of truth
 firmware/      m5/ and dac/ (PlatformIO)
