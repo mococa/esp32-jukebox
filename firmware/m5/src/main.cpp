@@ -30,9 +30,9 @@ namespace Pins {
     constexpr uint8_t LED_R     = 32;
     constexpr uint8_t LED_G     = 33;
     constexpr uint8_t LED_B     = 4;
-    constexpr uint8_t ROCKER    = 27;
-    constexpr uint8_t PLAYER_RX = 16;
-    constexpr uint8_t PLAYER_TX = 17;
+    constexpr uint8_t ROCKER    = 26;
+    constexpr uint8_t PLAYER_RX = 27;
+    constexpr uint8_t PLAYER_TX = 14;
     // @pins-end
 
 }

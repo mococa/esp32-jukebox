@@ -6,9 +6,9 @@ export const ESP_PINS = {
   RFID_CS: 5, RFID_RST: 22, SPI_SCK: 18, SPI_MISO: 19, SPI_MOSI: 23,   // VSPI, RC522 alone on the bus
   POT: 34,                                                             // ADC1 (works with Wi-Fi on)
   LED_R: 32, LED_G: 33, LED_B: 4,                                      // via 220 Ω, common cathode
-  ROCKER: 27,                                                          // to GND, INPUT_PULLUP
+  ROCKER: 26,                                                          // to GND, INPUT_PULLUP
 };
-const M5_PINS = { PLAYER_RX: 16, PLAYER_TX: 17 };                     // UART2 ↔ N9301 (9600 8N1)
+const M5_PINS = { PLAYER_RX: 27, PLAYER_TX: 14 };                     // UART2 ↔ N9301 (9600 8N1)
 const DAC_PINS = { SD_SCK: 14, SD_MOSI: 13, SD_MISO: 35, SD_CS: 15, DAC_OUT: 25 };   // HSPI for the SD module, DAC1 → amp IN
 
 // Firmware images: `m5` drives the N9301 player over UART; `dac` decodes MP3 on the ESP32 (needs the SD module)
@@ -23,14 +23,15 @@ const esp32 = {
   pins: [
     { name: '3V3', side: 'l' }, { name: 'GND', side: 'l', wokwi: 'GND.1' }, { name: '5V', side: 'l' }, { name: 'GND2', side: 'r', wokwi: 'GND.2' },
     { name: '34', side: 'l' }, { name: '35', side: 'l' }, { name: '32', side: 'l' }, { name: '33', side: 'l' }, { name: '25', side: 'l' },
-    { name: '27', side: 'l' }, { name: '14', side: 'l' }, { name: '13', side: 'l' },
+    { name: '26', side: 'l' }, { name: '27', side: 'l' }, { name: '14', side: 'l' }, { name: '13', side: 'l' },
     { name: '23', side: 'r' }, { name: '22', side: 'r' }, { name: '19', side: 'r' }, { name: '18', side: 'r' }, { name: '5', side: 'r' },
     { name: '17', side: 'r' }, { name: '16', side: 'r' }, { name: '4', side: 'r' }, { name: '15', side: 'r' },
+    { name: 'GND3', side: 'r', wokwi: 'GND.3' },
   ],
 };
 const rc522 = {
   id: 'rfid', kind: 'rc522', label: 'RC522 RFID reader', ref: 'RFD-0013', price: 1.95, wokwi: 'board-mfrc522',
-  pins: [{ name: '3.3V', side: 'b' }, { name: 'RST', side: 'b' }, { name: 'GND', side: 'b' }, { name: 'MISO', side: 'b' }, { name: 'MOSI', side: 'b' }, { name: 'SCK', side: 'b' }, { name: 'SDA', side: 'b' }],
+  pins: [{ name: '3.3V', side: 'b' }, { name: 'RST', side: 'b' }, { name: 'GND', side: 'b' }, { name: 'IRQ', side: 'b' }, { name: 'MISO', side: 'b' }, { name: 'MOSI', side: 'b' }, { name: 'SCK', side: 'b' }, { name: 'SDA', side: 'b' }],
 };
 const pot = { id: 'pot', kind: 'pot', label: 'Pot 10k lin + chrome knob', ref: 'CPM-0061 + CPM-0062', price: 4.0, wokwi: 'wokwi-potentiometer',
   pins: [{ name: 'VCC', side: 't' }, { name: 'SIG', side: 't' }, { name: 'GND', side: 't' }] };
@@ -58,7 +59,7 @@ const common = [
 // nets: colour + list of part:pin; `kind` groups them for the legend
 const power = [
   { name: '3V3', color: '#e53935', kind: 'power', pins: ['esp:3V3', 'rfid:3.3V', 'pot:VCC'] },
-  { name: 'GND', color: '#212121', kind: 'power', pins: ['esp:GND', 'rfid:GND', 'pot:GND', 'led:COM', 'sw:2'] },
+  { name: 'GND', color: '#212121', kind: 'power', pins: ['esp:GND3', 'rfid:GND', 'pot:GND', 'led:COM', 'sw:2'] },
 ];
 const spi = [
   { name: 'SCK', color: '#1e88e5', kind: 'spi', pins: ['esp:18', 'rfid:SCK'] },
@@ -72,13 +73,13 @@ const ui = [
   { name: 'LED_R', color: '#ef6c00', kind: 'gpio', pins: ['esp:32', 'r1:1'] }, { name: 'LED_R2', color: '#ef6c00', kind: 'gpio', pins: ['r1:2', 'led:R'] },
   { name: 'LED_G', color: '#7cb342', kind: 'gpio', pins: ['esp:33', 'r2:1'] }, { name: 'LED_G2', color: '#7cb342', kind: 'gpio', pins: ['r2:2', 'led:G'] },
   { name: 'LED_B', color: '#3949ab', kind: 'gpio', pins: ['esp:4', 'r3:1'] }, { name: 'LED_B2', color: '#3949ab', kind: 'gpio', pins: ['r3:2', 'led:B'] },
-  { name: 'ROCKER', color: '#ff8f00', kind: 'gpio', pins: ['esp:27', 'sw:1'] },
+  { name: 'ROCKER', color: '#ff8f00', kind: 'gpio', pins: ['esp:26', 'sw:1'] },
 ];
 const m5nets = [
   { name: '5V', color: '#c62828', kind: 'power', pins: ['esp:5V', 'player:5V'] },
   { name: 'GND_player', color: '#212121', kind: 'power', pins: ['esp:GND2', 'player:GND'] },
-  { name: 'UART_RX', color: '#6d4c41', kind: 'uart', pins: ['esp:16', 'player:TX'] },
-  { name: 'UART_TX', color: '#a1887f', kind: 'uart', pins: ['esp:17', 'player:RX'] },
+  { name: 'UART_RX', color: '#6d4c41', kind: 'uart', pins: ['esp:27', 'player:TX'] },
+  { name: 'UART_TX', color: '#a1887f', kind: 'uart', pins: ['esp:14', 'player:RX'] },
 ];
 
 export const HARDWARE = {

@@ -28,7 +28,7 @@ namespace Pins {
     constexpr uint8_t LED_R    = 32;
     constexpr uint8_t LED_G    = 33;
     constexpr uint8_t LED_B    = 4;
-    constexpr uint8_t ROCKER   = 27;
+    constexpr uint8_t ROCKER   = 26;
     constexpr uint8_t SD_SCK   = 14;
     constexpr uint8_t SD_MOSI  = 13;
     constexpr uint8_t SD_MISO  = 35;
@@ -202,7 +202,7 @@ public:
 
 // ───────────────────────── audio (ESP8266Audio → internal DAC) ─────────────────────────
 class AudioPlayer {
-    AudioOutputI2S output{ 0, AudioOutputI2S::INTERNAL_DAC };   // DAC1 = GPIO25 (DAC2/GPIO26 also carries audio: leave unconnected)
+    AudioOutputI2S output{ 0, AudioOutputI2S::INTERNAL_DAC };   // DAC1 = GPIO25; DAC2 (GPIO26) stays off, rocker uses it
     AudioGeneratorMP3* decoder = nullptr;
     AudioFileSourceSD* file = nullptr;
     float volume = 0.5f;

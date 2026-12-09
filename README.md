@@ -71,8 +71,8 @@ firmware involvement.
 | RC522 SDA / SCK / MOSI / MISO / RST | 5 / 18 / 23 / 19 / 22 |
 | Pot wiper (ADC1) | 34 |
 | RGB LED R / G / B (220 Ω each) | 32 / 33 / 4 |
-| Rocker → GND (`INPUT_PULLUP`) | 27 |
-| Player UART RX / TX (N9301, 9600 8N1) | 16 / 17 |
+| Rocker → GND (`INPUT_PULLUP`) | 26 |
+| Player UART RX / TX (N9301, 9600 8N1) | 27 / 14 |
 | `dac` variant only: SD SCK / MOSI / MISO / CS | 14 / 13 / 35 / 15 |
 | `dac` variant only: internal DAC → amp in | 25 |
 
