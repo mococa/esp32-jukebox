@@ -8,7 +8,7 @@ export const ESP_PINS = {
   LED_R: 32, LED_G: 33, LED_B: 4,                                      // via 220 Ω, common cathode
   ROCKER: 26,                                                          // to GND, INPUT_PULLUP
 };
-const M5_PINS = { PLAYER_RX: 27, PLAYER_TX: 14 };                     // UART2 ↔ N9301 (9600 8N1)
+const M5_PINS = { PLAYER_RX: 27, PLAYER_TX: 14, SETUP_BUTTON: 16 };                     // UART2 ↔ N9301 (9600 8N1); setup button to GND, INPUT_PULLUP
 const DAC_PINS = { SD_SCK: 14, SD_MOSI: 13, SD_MISO: 35, SD_CS: 15, DAC_OUT: 25 };   // HSPI for the SD module, DAC1 → amp IN
 
 // Firmware images: `m5` drives the N9301 player over UART; `dac` decodes MP3 on the ESP32 (needs the SD module)
@@ -41,6 +41,8 @@ const resistors = ['R', 'G', 'B'].map((c, i) => ({ id: `r${i + 1}`, kind: 'resis
   pins: [{ name: '1', side: 'l' }, { name: '2', side: 'r' }] }));
 const rocker = { id: 'sw', kind: 'rocker', label: 'Rocker SPST 20 mm (setup / off)', ref: 'CPM-0055', price: 0.8, wokwi: 'wokwi-slide-switch',
   pins: [{ name: '1', side: 't' }, { name: '2', side: 't', wokwi: '2' }] };
+const btn = { id: 'btn', kind: 'button', label: 'Tactile push button (setup Wi-Fi, GPIO 16)', ref: 'not in cart', price: 0, wokwi: 'wokwi-pushbutton',
+  pins: [{ name: '1', side: 't', wokwi: '1.l' }, { name: '2', side: 't', wokwi: '2.l' }] };
 const m5 = { id: 'player', kind: 'm5unit', label: 'M5Stack Unit AudioPlayer (N9301)', ref: 'PR2131', price: 3.95, wokwi: 'chip-audioplayer',
   pins: [{ name: 'GND', side: 'l' }, { name: '5V', side: 'l' }, { name: 'TX', side: 'l' }, { name: 'RX', side: 'l' }, { name: 'OUT', side: 'r', note: '3.5 mm' }] };
 const spk = { id: 'spk', kind: 'speakerModule', label: 'micro:bit 3 W speaker module (amp + P2 jack)', ref: 'PR2028', price: 9.95, wokwi: 'chip-microbit-speaker',
@@ -80,12 +82,14 @@ const m5nets = [
   { name: 'GND_player', color: '#212121', kind: 'power', pins: ['esp:GND2', 'player:GND'] },
   { name: 'UART_RX', color: '#6d4c41', kind: 'uart', pins: ['esp:27', 'player:TX'] },
   { name: 'UART_TX', color: '#a1887f', kind: 'uart', pins: ['esp:14', 'player:RX'] },
+  { name: 'SETUP', color: '#00897b', kind: 'gpio', pins: ['esp:16', 'btn:1'] },
+  { name: 'GND_btn', color: '#212121', kind: 'power', pins: ['esp:GND3', 'btn:2'] },
 ];
 
 export const HARDWARE = {
   m5_microbit: {
     firmware: 'm5',
-    parts: [esp32, rc522, m5, spk, pot, led, ...resistors, rocker, ...common],
+    parts: [esp32, rc522, m5, spk, pot, led, ...resistors, rocker, btn, ...common],
     nets: [...power, ...spi, ...ui, ...m5nets,
       { name: '5V_spk', color: '#c62828', kind: 'power', pins: ['esp:5V', 'spk:VCC'] },
       { name: 'GND_spk', color: '#212121', kind: 'power', pins: ['esp:GND2', 'spk:GND'] },
@@ -94,7 +98,7 @@ export const HARDWARE = {
   },
   m5_usbspk: {
     firmware: 'm5',
-    parts: [esp32, rc522, m5, usbspk, pjack, pot, led, ...resistors, rocker, ...common],
+    parts: [esp32, rc522, m5, usbspk, pjack, pot, led, ...resistors, rocker, btn, ...common],
     nets: [...power, ...spi, ...ui, ...m5nets,
       { name: '5V_spk', color: '#c62828', kind: 'power', pins: ['esp:5V', 'usbspk:5V'], note: 'cut the speaker\'s USB plug: red' },
       { name: 'GND_spk', color: '#212121', kind: 'power', pins: ['esp:GND2', 'usbspk:GND'], note: 'USB black' },
@@ -104,7 +108,7 @@ export const HARDWARE = {
   },
   m5player: {
     firmware: 'm5',
-    parts: [esp32, rc522, m5, pot, led, ...resistors, rocker, ...common],
+    parts: [esp32, rc522, m5, pot, led, ...resistors, rocker, btn, ...common],
     nets: [...power, ...spi, ...ui, ...m5nets],
     external: 'powered speaker / headphones on the unit\'s 3.5 mm jack',
   },
@@ -129,6 +133,7 @@ export function wokwiDiagram(variant) {
   const place = {
     esp: { top: 0, left: 0 }, rfid: { top: -260, left: -60 }, player: { top: -120, left: 320 }, spk: { top: 60, left: 360 }, usbspk: { top: 60, left: 360 },
     sd: { top: -120, left: 340 }, pot: { top: 220, left: -200 }, led: { top: 260, left: 40 }, r1: { top: 180, left: 0 }, r2: { top: 180, left: 40 }, r3: { top: 180, left: 80 }, sw: { top: 230, left: 220 },
+    btn: { top: 330, left: 120 },
   };
   const parts = hw.parts.filter(p => p.wokwi).map(p => ({ type: p.wokwi, id: p.id, ...place[p.id], attrs: p.attrs ?? {} }));
   const pinName = (ref) => { const [pid, pin] = ref.split(':'); const part = hw.parts.find(p => p.id === pid); const pd = part.pins.find(q => q.name === pin); return `${pid}:${pd?.wokwi ?? pin}`; };
@@ -139,4 +144,5 @@ export function wokwiDiagram(variant) {
 }
 const colorName = (hex) => ({ '#e53935': 'red', '#c62828': 'red', '#212121': 'black', '#1e88e5': 'blue', '#1565c0': 'blue', '#43a047': 'green', '#2e7d32': 'green',
   '#fdd835': 'yellow', '#f9a825': 'yellow', '#8e24aa': 'purple', '#6a1b9a': 'purple', '#757575': 'gray', '#00acc1': 'cyan', '#ef6c00': 'orange', '#7cb342': 'limegreen',
+  '#00897b': 'teal',
   '#3949ab': 'violet', '#ff8f00': 'orange', '#6d4c41': 'brown', '#a1887f': 'brown', '#d81b60': 'magenta' }[hex] ?? 'gray');
