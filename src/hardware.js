@@ -41,7 +41,7 @@ const resistors = ['R', 'G', 'B'].map((c, i) => ({ id: `r${i + 1}`, kind: 'resis
   pins: [{ name: '1', side: 'l' }, { name: '2', side: 'r' }] }));
 const rocker = { id: 'sw', kind: 'rocker', label: 'Rocker SPST 20 mm (setup / off)', ref: 'CPM-0055', price: 0.8, wokwi: 'wokwi-slide-switch',
   pins: [{ name: '1', side: 't' }, { name: '2', side: 't', wokwi: '2' }] };
-const btn = { id: 'btn', kind: 'button', label: 'Tactile push button (setup Wi-Fi, GPIO 16)', ref: 'not in cart', price: 0, wokwi: 'wokwi-pushbutton',
+const btn = { id: 'btn', kind: 'button', label: 'Tactile push button (setup Wi-Fi, GPIO 16)', short: 'Setup button', ref: 'not in cart', price: 0, wokwi: 'wokwi-pushbutton',
   pins: [{ name: '1', side: 't', wokwi: '1.l' }, { name: '2', side: 't', wokwi: '2.l' }] };
 const m5 = { id: 'player', kind: 'm5unit', label: 'M5Stack Unit AudioPlayer (N9301)', ref: 'PR2131', price: 3.95, wokwi: 'chip-audioplayer',
   pins: [{ name: 'GND', side: 'l' }, { name: '5V', side: 'l' }, { name: 'TX', side: 'l' }, { name: 'RX', side: 'l' }, { name: 'OUT', side: 'r', note: '3.5 mm' }] };
