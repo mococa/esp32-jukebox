@@ -37,7 +37,7 @@ namespace Pins {
     constexpr uint8_t ROCKER       = 26;
     constexpr uint8_t PLAYER_RX    = 27;
     constexpr uint8_t PLAYER_TX    = 14;
-    constexpr uint8_t SETUP_BUTTON = 16;
+    constexpr uint8_t SETUP_BUTTON = 25;
     // @pins-end
 
 }

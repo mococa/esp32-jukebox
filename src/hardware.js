@@ -8,7 +8,7 @@ export const ESP_PINS = {
   LED_R: 32, LED_G: 33, LED_B: 4,                                      // via 220 Ω, common cathode
   ROCKER: 26,                                                          // to GND, INPUT_PULLUP
 };
-const M5_PINS = { PLAYER_RX: 27, PLAYER_TX: 14, SETUP_BUTTON: 16 };                     // UART2 ↔ N9301 (9600 8N1); setup button to GND, INPUT_PULLUP
+const M5_PINS = { PLAYER_RX: 27, PLAYER_TX: 14, SETUP_BUTTON: 25 };                     // UART2 ↔ N9301 (9600 8N1); setup button to GND, INPUT_PULLUP
 const DAC_PINS = { SD_SCK: 14, SD_MOSI: 13, SD_MISO: 35, SD_CS: 15, DAC_OUT: 25 };   // HSPI for the SD module, DAC1 → amp IN
 
 // Firmware images: `m5` drives the N9301 player over UART; `dac` decodes MP3 on the ESP32 (needs the SD module)
@@ -41,7 +41,7 @@ const resistors = ['R', 'G', 'B'].map((c, i) => ({ id: `r${i + 1}`, kind: 'resis
   pins: [{ name: '1', side: 'l' }, { name: '2', side: 'r' }] }));
 const rocker = { id: 'sw', kind: 'rocker', label: 'Rocker SPST 20 mm (setup / off)', ref: 'CPM-0055', price: 0.8, wokwi: 'wokwi-slide-switch',
   pins: [{ name: '1', side: 't' }, { name: '2', side: 't', wokwi: '2' }] };
-const btn = { id: 'btn', kind: 'button', label: 'Tactile push button (setup Wi-Fi, GPIO 16)', short: 'Setup button', ref: 'not in cart', price: 0, wokwi: 'wokwi-pushbutton',
+const btn = { id: 'btn', kind: 'button', label: 'Tactile push button (setup Wi-Fi, GPIO 25)', short: 'Setup button', ref: 'not in cart', price: 0, wokwi: 'wokwi-pushbutton',
   pins: [{ name: '1', side: 't', wokwi: '1.l' }, { name: '2', side: 't', wokwi: '2.l' }] };
 const m5 = { id: 'player', kind: 'm5unit', label: 'M5Stack Unit AudioPlayer (N9301)', ref: 'PR2131', price: 3.95, wokwi: 'chip-audioplayer',
   pins: [{ name: 'GND', side: 'l' }, { name: '5V', side: 'l' }, { name: 'TX', side: 'l' }, { name: 'RX', side: 'l' }, { name: 'OUT', side: 'r', note: '3.5 mm' }] };
@@ -82,7 +82,7 @@ const m5nets = [
   { name: 'GND_player', color: '#212121', kind: 'power', pins: ['esp:GND2', 'player:GND'] },
   { name: 'UART_RX', color: '#6d4c41', kind: 'uart', pins: ['esp:27', 'player:TX'] },
   { name: 'UART_TX', color: '#a1887f', kind: 'uart', pins: ['esp:14', 'player:RX'] },
-  { name: 'SETUP', color: '#00897b', kind: 'gpio', pins: ['esp:16', 'btn:1'] },
+  { name: 'SETUP', color: '#00897b', kind: 'gpio', pins: ['esp:25', 'btn:1'] },
   { name: 'GND_btn', color: '#212121', kind: 'power', pins: ['esp:GND3', 'btn:2'] },
 ];
 
