@@ -717,7 +717,6 @@ private:
     WebServer server { 80 };
     String ssid;
     String password;
-    String apPassword;                  // derived from the chip MAC, printed on the serial console
 
     bool portalOpen = false;
     uint32_t portalUntil = 0;
@@ -757,11 +756,11 @@ private:
     void openPortal() {
         if (!portalOpen) {
             WiFi.mode(WIFI_AP_STA);
-            WiFi.softAP(Config::SETUP_AP_NAME, apPassword.c_str());
+            WiFi.softAP(Config::SETUP_AP_NAME);            // open network: no password
             server.begin();
             portalOpen = true;
-            Serial.printf("[WIFI] setup window open: join \"%s\" (password %s), then http://%s/\n",
-                          Config::SETUP_AP_NAME, apPassword.c_str(), WiFi.softAPIP().toString().c_str());
+            Serial.printf("[WIFI] setup window open: join \"%s\", then http://%s/\n",
+                          Config::SETUP_AP_NAME, WiFi.softAPIP().toString().c_str());
         }
         portalUntil = millis() + Config::SETUP_WINDOW_MS;
     }
@@ -780,14 +779,12 @@ public:
     bool isPortalOpen() const { return portalOpen; }
 
     void begin() {
-        char code[9];
-        snprintf(code, sizeof code, "%08X", static_cast<unsigned>(ESP.getEfuseMac()));
-        apPassword = code;
-
         WiFi.mode(WIFI_STA);
         server.on("/", HTTP_GET, [this]() { server.send(200, "text/html", PAGE); });
         server.on("/save", HTTP_POST, [this]() { handleSave(); });
-        server.onNotFound([this]() { server.send(200, "text/html", PAGE); });
+        // a plain 404 here (not the page) keeps OS captive-portal probes from auto-opening a browser;
+        // visit http://192.168.4.1/ yourself to reach the form.
+        server.onNotFound([this]() { server.send(404, "text/plain", "Not found"); });
 
         Preferences prefs;
         prefs.begin(NVS_NAMESPACE, true);
@@ -986,6 +983,7 @@ public:
 
         CardId id;
         if (cards.poll(id)) {
+            Serial.printf("[JUKEBOX] card %s detected\n", id.hex);    // always logged, even mid-boot or already playing
             presentCard(id);
         }
 
