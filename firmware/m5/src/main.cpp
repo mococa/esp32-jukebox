@@ -4,8 +4,9 @@
 //
 //  A card's UID selects a file on the player's own microSD:
 //      /<UID8>.mp3   (UID8 = last 4 UID bytes, upper-case hex, 8.3 name)
-//  Copy MP3s onto the card on a PC. Pot = volume, rocker to GND = off,
-//  Setup button to GND: press = Wi-Fi setup window (5 min), hold 5 s = forget Wi-Fi and reopen it.
+//  Copy MP3s onto the card on a PC. Pot = volume.
+//  Setup button to GND: 1 press = pause / resume, 2 quick presses = restart the
+//  current track from 0, hold 5 s = forget Wi-Fi and open the setup window (5 min).
 //  RGB LED = state. Serial console (simulator build only):
 //      CARD <hex>      VOL <0-30>
 // ============================================================
@@ -387,6 +388,18 @@ public:
         return enqueue(Frame::command(Command::VOLUME, { static_cast<uint8_t>(VolumeOp::SET), level }));
     }
 
+    bool pause() {
+        using namespace N9301;
+        state = PlayState::PAUSED;                       // optimistic; STATE_REPLY confirms
+        return enqueue(Frame::command(Command::PLAY_CONTROL, { static_cast<uint8_t>(PlayOp::PAUSE) }));
+    }
+
+    bool resume() {
+        using namespace N9301;
+        state = PlayState::PLAYING;                       // optimistic; STATE_REPLY confirms
+        return enqueue(Frame::command(Command::PLAY_CONTROL, { static_cast<uint8_t>(PlayOp::PLAY) }));
+    }
+
     bool setLoopMode(N9301::LoopMode mode) {
         using namespace N9301;
         return enqueue(Frame::command(Command::LOOP_MODE, { static_cast<uint8_t>(LoopOp::SET), static_cast<uint8_t>(mode) }));
@@ -605,59 +618,23 @@ public:
 
 };
 
-class PowerSwitch {
-
-private:
-
-    static constexpr uint32_t DEBOUNCE_MS = 30;
-
-    uint8_t pin;
-    bool on = true;
-    uint32_t changeAt = 0;
-
-    bool read() const { return digitalRead(pin) == HIGH; }     // LOW (to GND) = off
-
-public:
-
-    explicit PowerSwitch(uint8_t p) : pin(p) {}
-
-    void begin() {
-        pinMode(pin, INPUT_PULLUP);
-        on = read();
-    }
-
-    bool isOn() const { return on; }
-
-    // Debounced edge: true once when the switch flips.
-    bool toggled() {
-        const bool now = read();
-
-        if (now == on) { changeAt = 0; return false; }
-        if (!changeAt) { changeAt = millis(); return false; }
-        if (millis() - changeAt < DEBOUNCE_MS) return false;
-
-        on = now;
-        changeAt = 0;
-        return true;
-    }
-
-};
-
 // ============================================================
 // SETUP BUTTON  (to GND, INPUT_PULLUP)
-//   short press → open / close the Wi-Fi setup window
-//   hold 5 s    → forget the Wi-Fi link and reopen the window
+//   1 press           → pause / resume
+//   2 quick presses   → restart the current track from 0
+//   hold 5 s          → forget the Wi-Fi link and (re)open the setup window
 // ============================================================
 
 class SetupButton {
 
 public:
 
-    enum class Gesture { NONE, PRESS, HOLD };
+    enum class Gesture { NONE, PRESS, DOUBLE_PRESS, HOLD };
 
 private:
 
     static constexpr uint32_t DEBOUNCE_MS = 30;
+    static constexpr uint32_t DOUBLE_PRESS_MS = 350;   // 2nd press must start within this of the 1st release
 
     uint8_t pin;
     bool down = false;              // debounced level
@@ -665,6 +642,9 @@ private:
     uint32_t rawChangedAt = 0;
     uint32_t pressedAt = 0;
     bool holdFired = false;
+
+    bool awaitingSecond = false;    // a single press released; waiting to see if another follows
+    uint32_t releasedAt = 0;
 
     bool read() const { return digitalRead(pin) == LOW; }     // LOW (to GND) = pressed
 
@@ -678,24 +658,41 @@ public:
         pressedAt = millis();
     }
 
-    // PRESS once when a short press is released; HOLD once while held for SETUP_HOLD_MS.
     Gesture poll() {
         const uint32_t now = millis();
         const bool reading = read();
 
         if (reading != raw) { raw = reading; rawChangedAt = now; }
 
+        Gesture result = Gesture::NONE;
+
         if (now - rawChangedAt < DEBOUNCE_MS || raw == down) {
+
             if (down && !holdFired && now - pressedAt >= Config::SETUP_HOLD_MS) {
                 holdFired = true;
-                return Gesture::HOLD;
+                awaitingSecond = false;              // a hold cancels any pending double-press
+                result = Gesture::HOLD;
             }
-            return Gesture::NONE;
+
+        } else {
+
+            down = raw;
+            if (down) {
+                pressedAt = now;
+                holdFired = false;
+            } else if (!holdFired) {
+                if (awaitingSecond) { awaitingSecond = false; result = Gesture::DOUBLE_PRESS; }
+                else { awaitingSecond = true; releasedAt = now; }
+            }
         }
 
-        down = raw;
-        if (down) { pressedAt = now; holdFired = false; return Gesture::NONE; }
-        return holdFired ? Gesture::NONE : Gesture::PRESS;
+        // nothing followed the first release within the window: it really was a single press
+        if (awaitingSecond && !down && now - releasedAt >= DOUBLE_PRESS_MS) {
+            awaitingSecond = false;
+            result = Gesture::PRESS;
+        }
+
+        return result;
     }
 
 };
@@ -806,12 +803,6 @@ public:
         }
     }
 
-    // Short press: open the window, or close it if it is already open.
-    void togglePortal() {
-        if (portalOpen) closePortal("button");
-        else openPortal();
-    }
-
     // Hold: drop the link, keep it down until new credentials are saved, reopen the window.
     void forgetAndOpen() {
         WiFi.disconnect();
@@ -845,14 +836,13 @@ public:
 // JUKEBOX APPLICATION
 // ============================================================
 
-enum class Mode { BOOTING, IDLE, PLAYING, OFF };
+enum class Mode { BOOTING, IDLE, PLAYING };
 
 const char* toString(Mode m) {
     switch (m) {
         case Mode::BOOTING: return "booting";
         case Mode::IDLE:    return "idle";
         case Mode::PLAYING: return "playing";
-        case Mode::OFF:     return "off";
     }
     return "?";
 }
@@ -865,7 +855,6 @@ private:
     StatusLED led { Pins::LED_R, Pins::LED_G, Pins::LED_B };
     CardReader cards;
     VolumeKnob knob { Pins::POT };
-    PowerSwitch power { Pins::ROCKER };
     SetupButton setupButton { Pins::SETUP_BUTTON };
     WiFiSetup wifi;
 
@@ -878,7 +867,6 @@ private:
             case Mode::BOOTING: return LedPattern::BOOTING;
             case Mode::IDLE:    return LedPattern::IDLE;
             case Mode::PLAYING: return LedPattern::PLAYING;
-            case Mode::OFF:     return LedPattern::OFF;
         }
         return LedPattern::OFF;
     }
@@ -914,7 +902,8 @@ private:
                 break;
 
             case Kind::STATE_REPLY:
-                if (mode == Mode::PLAYING && event.state != N9301::PlayState::PLAYING) {
+                // only STOPPED means the track actually ended; PAUSED is just us, mid-pause
+                if (mode == Mode::PLAYING && event.state == N9301::PlayState::STOPPED) {
                     Serial.println("[PLAYER] finished");
                     enter(Mode::IDLE);
                 }
@@ -935,6 +924,23 @@ private:
         }
     }
 
+    void togglePause() {
+        if (mode != Mode::PLAYING) return;
+        if (player.getState() == N9301::PlayState::PAUSED) {
+            Serial.println("[JUKEBOX] resume");
+            player.resume();
+        } else {
+            Serial.println("[JUKEBOX] pause");
+            player.pause();
+        }
+    }
+
+    void restart() {
+        if (mode != Mode::PLAYING || current.isEmpty()) return;
+        Serial.printf("[JUKEBOX] restart %s\n", current.hex);
+        player.playPath(current.filePath().c_str());
+    }
+
 public:
 
     void begin() {
@@ -942,7 +948,6 @@ public:
         led.begin();
         led.set(LedPattern::BOOTING);
 
-        power.begin();
         setupButton.begin();
         wifi.begin();
         knob.begin();
@@ -956,7 +961,7 @@ public:
 
     // Also used by the serial console / simulator.
     void presentCard(const CardId& id) {
-        if (mode == Mode::OFF || mode == Mode::BOOTING) return;
+        if (mode == Mode::BOOTING) return;
         if (mode == Mode::PLAYING && id == current) return;    // card left on the reader: keep playing
         play(id);
     }
@@ -971,16 +976,7 @@ public:
         player.loop();
 
         if (mode == Mode::BOOTING && player.isReady()) {
-            enter(power.isOn() ? Mode::IDLE : Mode::OFF);
-        }
-
-        if (power.toggled()) {
-            if (power.isOn()) {
-                enter(Mode::IDLE);
-            } else {
-                player.stop();
-                enter(Mode::OFF);
-            }
+            enter(Mode::IDLE);
         }
 
         uint8_t level;
@@ -999,9 +995,10 @@ public:
         }
 
         switch (setupButton.poll()) {
-            case SetupButton::Gesture::PRESS: wifi.togglePortal(); break;
-            case SetupButton::Gesture::HOLD:  wifi.forgetAndOpen(); break;
-            case SetupButton::Gesture::NONE:  break;
+            case SetupButton::Gesture::PRESS:        togglePause(); break;
+            case SetupButton::Gesture::DOUBLE_PRESS: restart(); break;
+            case SetupButton::Gesture::HOLD:         wifi.forgetAndOpen(); break;
+            case SetupButton::Gesture::NONE:         break;
         }
         wifi.loop();
         led.setSetup(wifi.isPortalOpen());

@@ -39,9 +39,9 @@ const led = { id: 'led', kind: 'led', label: 'RGB LED 5 mm (common cathode)', re
   pins: [{ name: 'R', side: 't' }, { name: 'COM', side: 't' }, { name: 'G', side: 't' }, { name: 'B', side: 't' }] };
 const resistors = ['R', 'G', 'B'].map((c, i) => ({ id: `r${i + 1}`, kind: 'resistor', label: `220 Ω (LED ${c})`, short: '220 Ω', ref: 'not in cart', price: 0.05, wokwi: 'wokwi-resistor', attrs: { value: '220' },
   pins: [{ name: '1', side: 'l' }, { name: '2', side: 'r' }] }));
-const rocker = { id: 'sw', kind: 'rocker', label: 'Rocker SPST 20 mm (setup / off)', ref: 'CPM-0055', price: 0.8, wokwi: 'wokwi-slide-switch',
+const rocker = { id: 'sw', kind: 'rocker', label: 'Rocker SPST 20 mm (Wi-Fi setup on dac firmware; unused on m5 firmware)', ref: 'CPM-0055', price: 0.8, wokwi: 'wokwi-slide-switch',
   pins: [{ name: '1', side: 't' }, { name: '2', side: 't', wokwi: '2' }] };
-const btn = { id: 'btn', kind: 'button', label: 'Tactile push button (setup Wi-Fi, GPIO 25)', short: 'Setup button', ref: 'not in cart', price: 0, wokwi: 'wokwi-pushbutton',
+const btn = { id: 'btn', kind: 'button', label: 'Tactile push button (pause/restart/Wi-Fi setup, GPIO 25)', short: 'Setup button', ref: 'not in cart', price: 0, wokwi: 'wokwi-pushbutton',
   pins: [{ name: '1', side: 't', wokwi: '1.l' }, { name: '2', side: 't', wokwi: '2.l' }] };
 const m5 = { id: 'player', kind: 'm5unit', label: 'M5Stack Unit AudioPlayer (N9301)', ref: 'PR2131', price: 3.95, wokwi: 'chip-audioplayer',
   pins: [{ name: 'GND', side: 'l' }, { name: '5V', side: 'l' }, { name: 'TX', side: 'l' }, { name: 'RX', side: 'l' }, { name: 'OUT', side: 'r', note: '3.5 mm' }] };
@@ -77,6 +77,11 @@ const ui = [
   { name: 'LED_B', color: '#3949ab', kind: 'gpio', pins: ['esp:4', 'r3:1'] }, { name: 'LED_B2', color: '#3949ab', kind: 'gpio', pins: ['r3:2', 'led:B'] },
   { name: 'ROCKER', color: '#ff8f00', kind: 'gpio', pins: ['esp:26', 'sw:1'] },
 ];
+// m5player has no rocker: the setup button alone does pause/restart/Wi-Fi-setup (see firmware/m5). Strips
+// the ROCKER net and the 'sw:2' GND leg out of a net list without disturbing the other variants that share it.
+const withoutRocker = (nets) => nets
+  .map((n) => ({ ...n, pins: n.pins.filter((p) => p !== 'sw:1' && p !== 'sw:2') }))
+  .filter((n) => n.pins.length >= 2);
 const m5nets = [
   { name: '5V', color: '#c62828', kind: 'power', pins: ['esp:5V', 'player:5V'] },
   { name: 'GND_player', color: '#212121', kind: 'power', pins: ['esp:GND2', 'player:GND'] },
@@ -108,8 +113,8 @@ export const HARDWARE = {
   },
   m5player: {
     firmware: 'm5',
-    parts: [esp32, rc522, m5, pot, led, ...resistors, rocker, btn, ...common],
-    nets: [...power, ...spi, ...ui, ...m5nets],
+    parts: [esp32, rc522, m5, pot, led, ...resistors, btn, ...common],   // no rocker: setup button only
+    nets: withoutRocker([...power, ...spi, ...ui, ...m5nets]),
     external: 'powered speaker / headphones on the unit\'s 3.5 mm jack',
   },
   microbit: {

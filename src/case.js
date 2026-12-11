@@ -23,6 +23,7 @@ const BASE = {
   base: { clear: 0.2, inset: 1.0, nub: 0.8, nubLen: 10, nubY: [25, 85] },
   led: { x: 18, z: 24, d: 5.1 },                 // front wall, 5 mm RGB LED press fit
   rocker: { x: 110 - 13.2, z: 16, d: 20.4 },       // back wall, KCD1-105 20 mm round rocker (setup switch); null to omit
+  btn: { y: 50, z: 20, d: 6 },                   // right wall, tactile setup button press fit (measure your switch!); null to omit
   pot: { s: 15.5, d: 7.4 },                      // on the slope, centred, below the card pocket; M7 bushing, 6 mm shaft, knob Ø24 (COM-10001)
   usb: { y: 80.5, z: 18, w: 13, h: 8 },          // left wall, ESP32 USB-C (power + flashing)
   breadboard: { x: 4, y: 51.3, w: 82, d: 55, h: 10 },  // reference only + guide ribs
@@ -58,6 +59,7 @@ const VARIANTS = {
     label: 'ESP32 decodes MP3 (SD module) + micro:bit module (amp + speaker + P2 jack)',
     jack: { y: 44, z: 12, d: 7 },                          // module's 3.5 mm socket through the wall — measure!
     grille: { y: 22, z: 22, hole: 3, pitch: 4.5, R: 13 },
+    btn: null,                                             // dac firmware has no setup button: the rocker triggers Wi-Fi setup instead
     sd: true,
     ghosts: (P, t) => [
       { kind: 'sdModule', name: 'microSD module, upside down, Dupont connectors up (base, right-front)', color: 0xab47bc, box: [64, 24, P.base.inset + t, 42, 24, 24] },
@@ -68,8 +70,9 @@ const VARIANTS = {
   // No SD module, no SPI sharing, no MP3 decoding on the ESP32. Unit lies on the base with its jack end at the left wall.
   m5player: {
     label: 'M5 player (decoder + SD) → P2 → external powered speaker',
-    jack: { y: 38, z: 7, d: 7 },                           // unit socket centre ≈ 4 mm above the unit's base — measure!
+    jack: { y: 36, z: 7, d: 7 },                           // unit's own 3.5 mm jack, centred on its 24×8 end face (M5 U197 drawing)
     grille: null,
+    rocker: null,                                          // no off switch: the setup button alone does pause/restart/Wi-Fi setup
     sd: false,
     ghosts: (P, t) => [
       { kind: 'm5unit', fit: 'through', name: 'M5 Audio Player Unit 48×24×8 (base, jack → left wall)', color: 0x66bb6a, box: [t, 24, P.base.inset + t, 48, 24, 8] },
@@ -157,9 +160,10 @@ function build(P) {
 
   // panel holes
   {
-    const { led, rocker, pot, usb, jack, grille } = P;
+    const { led, rocker, btn, pot, usb, jack, grille } = P;
     shell = shell.subtract(holeY(led.x, -1, led.z, led.d, t + 2));
     if (rocker) shell = shell.subtract(holeY(rocker.x, D - t - 1, rocker.z, rocker.d, t + 2));
+    if (btn) shell = shell.subtract(holeX(W - t - 1, btn.y, btn.z, btn.d, t + 2));
     shell = shell.subtract(onSlope(Manifold.cylinder(2 * t + 20, pot.d / 2, pot.d / 2, 48).translate([W / 2, pot.s, -t - 10])));
     shell = shell.subtract(box(-1, usb.y - usb.w / 2, usb.z - usb.h / 2, t + 1, usb.y + usb.w / 2, usb.z + usb.h / 2));
     shell = shell.subtract(holeX(-1, jack.y, jack.z, jack.d, t + 2));
@@ -212,6 +216,7 @@ function build(P) {
       ...P.ghosts(P, t),
       { kind: 'pot', fit: 'through', name: 'volume pot + knob Ø24 (slope, centre)', color: 0xffa726, slope: true, box: [W / 2 - 12, P.pot.s - 12, -14, 24, 24, 14 + t + 14] },
       ...(P.rocker ? [{ kind: 'rocker', fit: 'through', name: 'rocker switch KCD1-105, Ø23 bezel (back wall)', color: 0x8d6e63, box: [P.rocker.x - 11.5, D - t - 22, P.rocker.z - 11.5, 23, 22 + t + 2, 23], fitBox: [P.rocker.x - 10, D - t - 22, P.rocker.z - 10, 20, 22 + t + 2, 20] }] : []),
+      ...(P.btn ? [{ kind: 'button', fit: 'through', name: 'setup button, tactile (right wall — measure!)', color: 0x66bb6a, box: [W - t - 8, P.btn.y - 4, P.btn.z - 4, 8, 8, 8] }] : []),
       { kind: 'led', fit: 'through', name: 'RGB LED (front wall)', color: 0xf06292, box: [P.led.x - 2.5, -1, P.led.z - 2.5, 5, 2.5 + t + 8, 5] },
     ],
     deck: P.deck,

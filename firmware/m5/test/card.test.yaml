@@ -1,4 +1,4 @@
-name: 'Jukebox: card plays a track, same card ignored while playing, rocker stops'
+name: 'Jukebox: card plays a track, same card ignored while playing, setup button pauses/restarts/opens Wi-Fi setup'
 version: 1
 author: jukebox
 steps:
@@ -11,5 +11,30 @@ steps:
   - delay: 1000ms
   - set-control: { part-id: pot1, name: position, value: 0.5 }
   - delay: 1500ms
-  - set-control: { part-id: sw, name: value, value: 1 }
-  - wait-serial: '-> off'
+  # single press: pause
+  - set-control: { part-id: btn, name: pressed, value: 1 }
+  - delay: 60ms
+  - set-control: { part-id: btn, name: pressed, value: 0 }
+  - delay: 500ms                        # past the double-press window: resolves to a plain press
+  - wait-serial: '[JUKEBOX] pause'
+  # single press again: resume
+  - set-control: { part-id: btn, name: pressed, value: 1 }
+  - delay: 60ms
+  - set-control: { part-id: btn, name: pressed, value: 0 }
+  - delay: 500ms
+  - wait-serial: '[JUKEBOX] resume'
+  # two quick presses: restart from 0
+  - set-control: { part-id: btn, name: pressed, value: 1 }
+  - delay: 60ms
+  - set-control: { part-id: btn, name: pressed, value: 0 }
+  - delay: 100ms
+  - set-control: { part-id: btn, name: pressed, value: 1 }
+  - delay: 60ms
+  - set-control: { part-id: btn, name: pressed, value: 0 }
+  - wait-serial: '[JUKEBOX] restart 04A1B2C3'
+  - delay: 500ms
+  # hold 5 s: forget Wi-Fi, open the setup window
+  - set-control: { part-id: btn, name: pressed, value: 1 }
+  - delay: 5200ms
+  - set-control: { part-id: btn, name: pressed, value: 0 }
+  - wait-serial: '[WIFI] link dropped, setup window reopened'
