@@ -93,6 +93,33 @@ const VARIANTS = {
       { kind: 'jack', fit: 'through', name: 'mono jack, panel mount (left wall, measure!)', color: 0xf48fb1, box: [-3, 9 - 4, 14 - 4, 3 + t + 14, 8, 8] },
     ],
   },
+  // ESP32 decodes MP3 itself (own SD module, no N9301) → internal DAC (GPIO25, mono) → a Rockbox Cube
+  // (59×59×59 mm) mounted fully inside, fed by a short internal AUX lead and an internal USB-5V tap off
+  // the jukebox's own rail — no external jack, no external USB, nothing pokes through the wall at all.
+  // The cube needs 59 mm of height AND 59 mm of depth at the same time, and the stock 110×110 footprint
+  // can't give it both without colliding with the card deck (which needs nearly the full width in the
+  // same back region) — so this variant grows the whole case (depth 110→165, back height 70→130) and
+  // pushes the deck further back to clear the cube entirely; every other variant is unaffected, this is
+  // the only one with these overrides. It also drops the 82 mm prototyping breadboard for direct wiring
+  // / a small perfboard: even at the larger size the breadboard and the cube don't both fit the depth
+  // available in front of the deck, and a soldered final build is the better call here anyway — a
+  // breadboard isn't meant to survive being carried around inside a toy.
+  dac_cube: {
+    label: 'ESP32 decodes MP3 (SD module) → Rockbox Cube speaker, fully internal, no screws',
+    D: 165, Hb: 130,
+    deck: { w: 88, g: 16, wall: 2, zb: 33, y0: 145, lean: 12 },   // pushed back from 80: clears the cube
+    jack: null,
+    grille: { y: 55, z: 33, hole: 3, pitch: 4.5, R: 26, wall: 'back' },   // behind the cube's assumed driver face
+    rocker: null,
+    btn: { y: 65, z: 20, d: 6 },                              // moved from the BASE default: clears the SD module ghost
+    sd: true,
+    breadboard: { x: 4, y: 4, w: 58, d: 28, h: 10 },          // ESP32 footprint only: soldered/perfboard, no breadboard
+    cube: { x: 25, y: 80, z: 3, w: 60, d: 60, h: 60 },        // 59 mm cube + ~1 mm clearance; back face against the grille
+    ghosts: (P, t) => [
+      { kind: 'sdModule', name: 'microSD module, upside down, Dupont connectors up (base, front-right)', color: 0xab47bc, box: [64, 32, P.base.inset + t, 42, 24, 24] },
+      { kind: 'cubeSpeaker', fit: 'inside', pad: 0, name: "Rockbox Cube 59×59×59 mm (internal, measure yours — port-face layout assumed, not confirmed)", color: 0x66bb6a, box: [P.cube.x, P.cube.y, P.cube.z, P.cube.w, P.cube.d, P.cube.h] },
+    ],
+  },
 };
 
 const BIG = 400;
@@ -181,16 +208,32 @@ function build(P) {
     if (btn) shell = shell.subtract(holeX(W - t - 1, btn.y, btn.z, btn.d, t + 2));
     shell = shell.subtract(onSlope(Manifold.cylinder(2 * t + 20, pot.d / 2, pot.d / 2, 48).translate([W / 2, pot.s, -t - 10])));
     shell = shell.subtract(box(-1, usb.y - usb.w / 2, usb.z - usb.h / 2, t + 1, usb.y + usb.w / 2, usb.z + usb.h / 2));
-    shell = shell.subtract(holeX(-1, jack.y, jack.z, jack.d, t + 2));
+    if (jack) shell = shell.subtract(holeX(-1, jack.y, jack.z, jack.d, t + 2));
     if (grille) {
+      const { y: gy, z: gz, hole, pitch, R, wall = 'left' } = grille;
       const holes = [];
-      const n = Math.ceil(grille.R / grille.pitch);
+      const n = Math.ceil(R / pitch);
       for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
-        const y = grille.y + (i + (j & 1) * 0.5) * grille.pitch, z = grille.z + j * grille.pitch * 0.866;
-        if (Math.hypot(y - grille.y, z - grille.z) <= grille.R) holes.push(holeX(-1, y, z, grille.hole, t + 2));
+        const a = gy + (i + (j & 1) * 0.5) * pitch, b = gz + j * pitch * 0.866;
+        if (Math.hypot(a - gy, b - gz) <= R) holes.push(wall === 'back' ? holeY(a, D - t - 1, b, hole, t + 2) : holeX(-1, a, b, hole, t + 2));
       }
       shell = shell.subtract(Manifold.union(holes));
     }
+  }
+
+  // internal speaker pocket (e.g. a Rockbox Cube): snug printed walls on 3 sides sized to the part
+  // itself, no screws — the 4th side is the back wall (already perforated by the grille above), and
+  // it rests on the base plate like the breadboard does elsewhere; a dab of foam tape under it (same
+  // trick) handles the vertical hold, the walls alone stop any sideways sliding.
+  if (P.cube) {
+    const { x, y, z, w, d, h } = P.cube;
+    const wallT = 1.2;
+    const pocket = Manifold.union([
+      box(x - wallT, y, z, x, y + d, z + h),             // left wall
+      box(x + w, y, z, x + w + wallT, y + d, z + h),     // right wall
+      box(x - wallT, y - wallT, z, x + w + wallT, y, z + h),   // front wall (closes the open side)
+    ]).intersect(outerWedge);
+    shell = shell.add(pocket);
   }
 
   // ───────────────────────── base plate ─────────────────────────

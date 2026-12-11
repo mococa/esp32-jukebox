@@ -55,6 +55,12 @@ const pjack = { id: 'pjack', kind: 'jack', label: 'P2 panel socket, switched (he
   pins: [{ name: 'IN', side: 'l' }, { name: 'NC', side: 'r', note: 'to speaker' }] };
 const monoJack = { id: 'monojack', kind: 'jack', label: '3.5 mm mono jack, panel mount (ESP32 DAC → external speaker)', short: 'Mono P2 socket', ref: 'CON297', price: 1.0,
   pins: [{ name: 'TIP', side: 'l' }, { name: 'SLEEVE', side: 'l' }] };
+const cube = { id: 'cube', kind: 'cubeSpeaker', label: "Rockbox Cube 59×59×59 mm speaker (AUX + Micro-USB, mounted inside)", short: 'Rockbox Cube', ref: 'second-hand', price: 8.0,
+  pins: [{ name: 'AUX', side: 'l' }, { name: 'USB_5V', side: 'l' }, { name: 'USB_GND', side: 'l' }] };
+const auxPlug = { id: 'auxplug', kind: 'cable', label: '3.5 mm mono plug + short lead (internal, seats in the cube\'s own AUX-in)', short: 'AUX plug', ref: 'generic', price: 1.0,
+  pins: [{ name: 'TIP', side: 'l' }, { name: 'SLEEVE', side: 'l' }] };
+const usbFemale = { id: 'usbf', kind: 'usbSocket', label: 'USB-A female breakout (internal 5 V tap for the cube, via its own Micro-USB cable)', short: 'USB-A female', ref: 'generic', price: 1.0,
+  pins: [{ name: '5V', side: 'l' }, { name: 'GND', side: 'l' }] };
 const common = [
   { id: 'bb', kind: 'breadboard', label: 'Breadboard 400 pt', ref: 'PRO-0218', price: 1.95, pins: [] },
   { id: 'wires', kind: 'wires', label: 'Jumper wires ×140', ref: 'PRO-0148', price: 2.45, pins: [] },
@@ -152,6 +158,31 @@ export const HARDWARE = {
       { name: 'GND_btn', color: '#212121', kind: 'power', pins: ['esp:GND3', 'btn:2'] },
     ]),
     external: 'AUX-equipped powered speaker (e.g. a Bluetooth speaker\'s AUX/line-in) on the mono jack',
+  },
+  // Same ESP32-decodes-MP3 chain as dacplayer, but the speaker (a Rockbox Cube) lives fully inside the
+  // case instead of out through a jack: a short internal AUX plug feeds its AUX-in, and a USB-A female
+  // breakout taps the jukebox's own 5 V rail to power it via its own Micro-USB cable. No breadboard —
+  // it and the cube don't both fit the case depth; this one's soldered/perfboard wiring.
+  dac_cube: {
+    firmware: 'dac',
+    parts: [esp32, rc522, sd, pot, led, ...resistors, btn, cube, auxPlug, usbFemale, common.find(p => p.id === 'wires')],
+    nets: withoutRocker([...power, ...spi, ...ui,
+      { name: '5V_sd', color: '#c62828', kind: 'power', pins: ['esp:5V', 'sd:VCC'] },
+      { name: 'GND_sd', color: '#212121', kind: 'power', pins: ['esp:GND2', 'sd:GND'] },
+      { name: 'SD_SCK', color: '#1565c0', kind: 'spi', pins: ['esp:14', 'sd:SCK'] },
+      { name: 'SD_MOSI', color: '#2e7d32', kind: 'spi', pins: ['esp:13', 'sd:MOSI'] },
+      { name: 'SD_MISO', color: '#f9a825', kind: 'spi', pins: ['esp:35', 'sd:MISO'] },
+      { name: 'SD_CS', color: '#6a1b9a', kind: 'spi', pins: ['esp:15', 'sd:CS'] },
+      { name: 'DAC', color: '#d81b60', kind: 'audio', pins: ['esp:25', 'auxplug:TIP'], note: 'add a 1–10 µF series cap: the internal DAC output is DC-biased' },
+      { name: 'GND_auxplug', color: '#212121', kind: 'power', pins: ['esp:GND3', 'auxplug:SLEEVE'] },
+      { name: 'AUX_TO_CUBE', color: '#ad1457', kind: 'audio', pins: ['auxplug:TIP', 'cube:AUX'], note: "the plug itself seats directly in the cube's own AUX-in jack" },
+      { name: '5V_cube', color: '#c62828', kind: 'power', pins: ['esp:5V', 'usbf:5V'] },
+      { name: 'GND_cube_usb', color: '#212121', kind: 'power', pins: ['esp:GND2', 'usbf:GND'] },
+      { name: 'USB_TO_CUBE', color: '#6d4c41', kind: 'power', pins: ['usbf:5V', 'cube:USB_5V'], note: "the cube's own Micro-USB cable, plugged into this breakout instead of a wall charger" },
+      { name: 'USB_TO_CUBE_GND', color: '#212121', kind: 'power', pins: ['usbf:GND', 'cube:USB_GND'] },
+      { name: 'SETUP', color: '#00897b', kind: 'gpio', pins: ['esp:26', 'btn:1'] },
+      { name: 'GND_btn', color: '#212121', kind: 'power', pins: ['esp:GND3', 'btn:2'] },
+    ]),
   },
 };
 

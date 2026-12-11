@@ -64,11 +64,25 @@ identical, but the wall holes (grille / speaker socket) differ, so **pick one be
 | `m5player` | M5 unit | external powered speaker on the panel socket | no speaker inside |
 | `microbit` | ESP32 + ESP8266Audio | micro:bit 3 W module | needs the ESP32's own microSD module and Wi-Fi |
 | `dacplayer` | ESP32 + ESP8266Audio | external AUX-equipped powered speaker (e.g. a Bluetooth speaker in AUX mode) on a mono jack | own SD module + Wi-Fi, no internal speaker |
+| `dac_cube` | ESP32 + ESP8266Audio | a Rockbox Cube (59×59×59 mm) mounted fully inside, AUX + USB-5V both internal | **different shell size** — see below |
 
 The audio path in `m5_usbspk`/`m5_microbit`: `decoder → 3.5 mm line level → switched panel socket → amp →
 speaker`; inserting headphones physically opens the socket's normally-closed contacts, so the internal
 speaker mutes with no firmware involvement. `m5player` and `dacplayer` skip the panel socket entirely —
 there's no internal speaker to mute, the jack just feeds whatever external powered speaker you plug in.
+`dac_cube` skips the panel socket too, but goes further: nothing pokes through the wall at all, the
+speaker is mounted inside and fed by short internal leads.
+
+`dac_cube` is **not** footprint-compatible with the other five. A 59 mm cube needs 59 mm of height *and*
+59 mm of depth at once, and the stock 110×110 mm shell can't give it both without colliding with the card
+deck (which needs nearly the full width in the same back region) — so this one variant alone grows the
+shell: depth 110→165 mm, back height 70→130 mm, and the card deck moves back to clear the speaker. It also
+drops the 82 mm breadboard for direct/soldered wiring (or a small perfboard) — the breadboard and the cube
+don't both fit the available depth either way, and a breadboard isn't meant to survive living inside a toy
+long-term regardless. Retention is a snug 3-wall friction pocket (no screws) backed by the grille wall; a
+dab of foam tape under the cube, same trick already used for the breadboard elsewhere, handles the
+vertical hold. The exact AUX/USB/grille placement assumes the cube's *ports* face points away from the
+grille and its (unconfirmed) driver face points toward it — verify against your actual unit.
 
 ### Pin map
 
@@ -79,7 +93,7 @@ there's no internal speaker to mute, the jack just feeds whatever external power
 | RGB LED R / G / B (220 Ω each) | 32 / 33 / 4 |
 | Rocker → GND (`INPUT_PULLUP`), `microbit` only | 26 |
 | Setup button → GND (`INPUT_PULLUP`), `m5` firmware | 25 |
-| Setup button → GND (`INPUT_PULLUP`), `dacplayer` (26 is free there: no rocker, and 25 is the DAC) | 26 |
+| Setup button → GND (`INPUT_PULLUP`), `dacplayer` / `dac_cube` (26 is free there: no rocker, and 25 is the DAC) | 26 |
 | Player UART RX / TX (N9301, 9600 8N1) | 27 / 14 |
 | `dac` firmware only: SD SCK / MOSI / MISO / CS | 14 / 13 / 35 / 15 |
 | `dac` firmware only: internal DAC → amp in (mono; `SetChannels(1)` keeps GPIO26 free) | 25 |
@@ -118,9 +132,9 @@ Playing: green, the ESP32 asks "still playing?" once a second so the LED clears 
 red blinking (a missing file comes back as `AA 55 … 04`). The same card left on the reader does not restart
 the track.
 
-Setup button (`m5` firmware and `dacplayer`): 1 press pauses/resumes, 2 quick presses restart the current
-track from 0, holding 5 s forgets the saved Wi-Fi network and (re)opens the setup portal for 5 minutes.
-There is no power switch on either — unplug the USB-C cable to turn the unit off.
+Setup button (`m5` firmware, `dacplayer` and `dac_cube`): 1 press pauses/resumes, 2 quick presses restart
+the current track from 0, holding 5 s forgets the saved Wi-Fi network and (re)opens the setup portal for
+5 minutes. There is no power switch on any of them — unplug the USB-C cable to turn the unit off.
 
 The setup portal is an open hotspot named `Jukebox-Setup`; joining it usually pops the phone/laptop's own
 "sign in to network" prompt automatically (a wildcard DNS server on the ESP32 makes that work). If it
@@ -157,7 +171,10 @@ The case was designed around datasheet dimensions, except these, which are place
 - the speaker module / second-hand speaker: outer size and driver diameter (the left-wall bay is 38–43 mm tall,
   so a 2" driver needs the case to grow),
 - the 3.5 mm panel socket's thread length,
-- the microSD module's pin + Dupont-housing stack (only in the `dac` variant).
+- the microSD module's pin + Dupont-housing stack (only in the `dac` variant),
+- `dac_cube`: which face of the cube is actually the driver vs. the ports — the grille is cut assuming
+  the ports face (AUX/USB/LED) points inward and the opposite face points at the grille; the official
+  manual only confirms port positions relative to each other, not which face fires the speaker.
 
 Change the numbers at the top of the `P` object (or the variant's block in `VARIANTS`), rerun `src/case.js`, and
 the fit check tells you whether it still fits.
