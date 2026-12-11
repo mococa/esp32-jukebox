@@ -1,8 +1,40 @@
-name: 'Jukebox (DAC build): boots, joins Wokwi-GUEST, reacts to a card'
+name: 'Jukebox (DAC build): boots, joins Wokwi-GUEST, reacts to a card, setup button pauses/restarts/opens Wi-Fi setup'
 version: 1
 author: jukebox
 steps:
   - wait-serial: '[SYSTEM] Initialisation complete.'
-  - wait-serial: '[WIFI] Connecting to Wokwi-GUEST'
+  - wait-serial: '[WIFI] connecting to "Wokwi-GUEST"'
   - write-serial: "CARD 04A1B2C3\n"
   - wait-serial: 'card 04A1B2C3'
+  - delay: 1500ms
+  - write-serial: "CARD 04a1b2c3\n"     # same card re-read: handled, not asserted here (no debounce on the injected path)
+  - delay: 1000ms
+  - set-control: { part-id: pot1, name: position, value: 0.5 }
+  - delay: 500ms
+  # single press: pause
+  - set-control: { part-id: btn, name: pressed, value: 1 }
+  - delay: 60ms
+  - set-control: { part-id: btn, name: pressed, value: 0 }
+  - delay: 500ms
+  - wait-serial: '[AUDIO] pause'
+  # single press again: resume
+  - set-control: { part-id: btn, name: pressed, value: 1 }
+  - delay: 60ms
+  - set-control: { part-id: btn, name: pressed, value: 0 }
+  - delay: 500ms
+  - wait-serial: '[AUDIO] resume'
+  # two quick presses: restart from 0
+  - set-control: { part-id: btn, name: pressed, value: 1 }
+  - delay: 60ms
+  - set-control: { part-id: btn, name: pressed, value: 0 }
+  - delay: 100ms
+  - set-control: { part-id: btn, name: pressed, value: 1 }
+  - delay: 60ms
+  - set-control: { part-id: btn, name: pressed, value: 0 }
+  - wait-serial: '[JUKEBOX] restart 04A1B2C3'
+  - delay: 500ms
+  # hold 5 s: forget Wi-Fi, open the setup window
+  - set-control: { part-id: btn, name: pressed, value: 1 }
+  - delay: 5200ms
+  - set-control: { part-id: btn, name: pressed, value: 0 }
+  - wait-serial: '[WIFI] link dropped, setup window reopened'

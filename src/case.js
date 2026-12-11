@@ -78,6 +78,21 @@ const VARIANTS = {
       { kind: 'm5unit', fit: 'through', name: 'M5 Audio Player Unit 48×24×8 (base, jack → left wall)', color: 0x66bb6a, box: [t, 24, P.base.inset + t, 48, 24, 8] },
     ],
   },
+  // ESP32 decodes MP3 itself (own SD module, no N9301) → internal DAC (GPIO25, mono) → mono jack →
+  // external AUX-equipped powered speaker. No rocker: the setup button alone does pause/restart/Wi-Fi
+  // setup, on GPIO26 since GPIO25 is taken by the DAC.
+  dacplayer: {
+    label: 'ESP32 decodes MP3 (SD module) → mono jack → external AUX speaker',
+    jack: { y: 9, z: 14, d: 6.5 },                          // mono panel jack through the left wall, front — measure your part!
+    grille: null,
+    rocker: null,
+    btn: { y: 75, z: 20, d: 6 },                            // moved back from the BASE default: clears the SD module ghost
+    sd: true,
+    ghosts: (P, t) => [
+      { kind: 'sdModule', name: 'microSD module, upside down, Dupont connectors up (base, right-front)', color: 0xab47bc, box: [64, 24, P.base.inset + t, 42, 24, 24] },
+      { kind: 'jack', fit: 'through', name: 'mono jack, panel mount (left wall, measure!)', color: 0xf48fb1, box: [-3, 9 - 4, 14 - 4, 3 + t + 14, 8, 8] },
+    ],
+  },
 };
 
 const BIG = 400;

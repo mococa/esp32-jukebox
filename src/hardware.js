@@ -9,7 +9,7 @@ export const ESP_PINS = {
   ROCKER: 26,                                                          // to GND, INPUT_PULLUP
 };
 const M5_PINS = { PLAYER_RX: 27, PLAYER_TX: 14, SETUP_BUTTON: 25 };                     // UART2 ↔ N9301 (9600 8N1); setup button to GND, INPUT_PULLUP
-const DAC_PINS = { SD_SCK: 14, SD_MOSI: 13, SD_MISO: 35, SD_CS: 15, DAC_OUT: 25 };   // HSPI for the SD module, DAC1 → amp IN
+const DAC_PINS = { SD_SCK: 14, SD_MOSI: 13, SD_MISO: 35, SD_CS: 15, DAC_OUT: 25, SETUP_BUTTON: 26 };   // HSPI for the SD module, DAC1 → amp IN; GPIO25 is taken by the DAC, so the setup button moves to the rocker's old pin
 
 // Firmware images: `m5` drives the N9301 player over UART; `dac` decodes MP3 on the ESP32 (needs the SD module)
 export const FIRMWARES = {
@@ -53,6 +53,8 @@ const usbspk = { id: 'usbspk', kind: 'usbSpeaker', label: 'USB-powered mini spea
   pins: [{ name: 'IN', side: 'l', note: '3.5 mm' }, { name: '5V', side: 'l', note: 'USB red' }, { name: 'GND', side: 'l', note: 'USB black' }] };
 const pjack = { id: 'pjack', kind: 'jack', label: 'P2 panel socket, switched (headphones mute the speaker)', short: 'P2 socket (switched)', ref: 'PJ-392 type', price: 0.5,
   pins: [{ name: 'IN', side: 'l' }, { name: 'NC', side: 'r', note: 'to speaker' }] };
+const monoJack = { id: 'monojack', kind: 'jack', label: '3.5 mm mono jack, panel mount (ESP32 DAC → external speaker)', short: 'Mono P2 socket', ref: 'CON297', price: 1.0,
+  pins: [{ name: 'TIP', side: 'l' }, { name: 'SLEEVE', side: 'l' }] };
 const common = [
   { id: 'bb', kind: 'breadboard', label: 'Breadboard 400 pt', ref: 'PRO-0218', price: 1.95, pins: [] },
   { id: 'wires', kind: 'wires', label: 'Jumper wires ×140', ref: 'PRO-0148', price: 2.45, pins: [] },
@@ -129,6 +131,27 @@ export const HARDWARE = {
       { name: 'SD_CS', color: '#6a1b9a', kind: 'spi', pins: ['esp:15', 'sd:CS'] },
       { name: 'DAC', color: '#d81b60', kind: 'audio', pins: ['esp:25', 'spk:IN'] },
     ],
+  },
+  // ESP32 decodes MP3 itself (own SD module, SDIO-free N9301 is gone) → internal DAC (GPIO25, mono) →
+  // mono jack → external AUX-equipped powered speaker (e.g. a Bluetooth speaker in AUX mode). No rocker:
+  // the setup button alone does pause/restart/Wi-Fi setup, same as m5player, but on GPIO26 since GPIO25
+  // is taken by the DAC. Missing tracks are fetched from S3 by card UID and cached on the SD card.
+  dacplayer: {
+    firmware: 'dac',
+    parts: [esp32, rc522, sd, pot, led, ...resistors, btn, monoJack, ...common],
+    nets: withoutRocker([...power, ...spi, ...ui,
+      { name: '5V_sd', color: '#c62828', kind: 'power', pins: ['esp:5V', 'sd:VCC'] },
+      { name: 'GND_sd', color: '#212121', kind: 'power', pins: ['esp:GND2', 'sd:GND'] },
+      { name: 'SD_SCK', color: '#1565c0', kind: 'spi', pins: ['esp:14', 'sd:SCK'] },
+      { name: 'SD_MOSI', color: '#2e7d32', kind: 'spi', pins: ['esp:13', 'sd:MOSI'] },
+      { name: 'SD_MISO', color: '#f9a825', kind: 'spi', pins: ['esp:35', 'sd:MISO'] },
+      { name: 'SD_CS', color: '#6a1b9a', kind: 'spi', pins: ['esp:15', 'sd:CS'] },
+      { name: 'DAC', color: '#d81b60', kind: 'audio', pins: ['esp:25', 'monojack:TIP'], note: 'add a 1–10 µF series cap: the internal DAC output is DC-biased' },
+      { name: 'GND_jack', color: '#212121', kind: 'power', pins: ['esp:GND3', 'monojack:SLEEVE'] },
+      { name: 'SETUP', color: '#00897b', kind: 'gpio', pins: ['esp:26', 'btn:1'] },
+      { name: 'GND_btn', color: '#212121', kind: 'power', pins: ['esp:GND3', 'btn:2'] },
+    ]),
+    external: 'AUX-equipped powered speaker (e.g. a Bluetooth speaker\'s AUX/line-in) on the mono jack',
   },
 };
 

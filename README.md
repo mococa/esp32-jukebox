@@ -63,10 +63,12 @@ identical, but the wall holes (grille / speaker socket) differ, so **pick one be
 | `m5_microbit` | M5 unit | micro:bit 3 W module | everything fits as sold, no scavenging |
 | `m5player` | M5 unit | external powered speaker on the panel socket | no speaker inside |
 | `microbit` | ESP32 + ESP8266Audio | micro:bit 3 W module | needs the ESP32's own microSD module and Wi-Fi |
+| `dacplayer` | ESP32 + ESP8266Audio | external AUX-equipped powered speaker (e.g. a Bluetooth speaker in AUX mode) on a mono jack | own SD module + Wi-Fi, no internal speaker |
 
-The audio path in every case: `decoder → 3.5 mm line level → switched panel socket → amp → speaker`.
-Inserting headphones physically opens the socket's normally-closed contacts, so the speaker mutes with no
-firmware involvement.
+The audio path in `m5_usbspk`/`m5_microbit`: `decoder → 3.5 mm line level → switched panel socket → amp →
+speaker`; inserting headphones physically opens the socket's normally-closed contacts, so the internal
+speaker mutes with no firmware involvement. `m5player` and `dacplayer` skip the panel socket entirely —
+there's no internal speaker to mute, the jack just feeds whatever external powered speaker you plug in.
 
 ### Pin map
 
@@ -75,11 +77,12 @@ firmware involvement.
 | RC522 SDA / SCK / MOSI / MISO / RST | 5 / 18 / 23 / 19 / 22 |
 | Pot wiper (ADC1) | 34 |
 | RGB LED R / G / B (220 Ω each) | 32 / 33 / 4 |
-| Rocker → GND (`INPUT_PULLUP`) | 26 |
-| Setup button → GND (`INPUT_PULLUP`), `m5` firmware only | 25 |
+| Rocker → GND (`INPUT_PULLUP`), `microbit` only | 26 |
+| Setup button → GND (`INPUT_PULLUP`), `m5` firmware | 25 |
+| Setup button → GND (`INPUT_PULLUP`), `dacplayer` (26 is free there: no rocker, and 25 is the DAC) | 26 |
 | Player UART RX / TX (N9301, 9600 8N1) | 27 / 14 |
-| `dac` variant only: SD SCK / MOSI / MISO / CS | 14 / 13 / 35 / 15 |
-| `dac` variant only: internal DAC → amp in | 25 |
+| `dac` firmware only: SD SCK / MOSI / MISO / CS | 14 / 13 / 35 / 15 |
+| `dac` firmware only: internal DAC → amp in (mono; `SetChannels(1)` keeps GPIO26 free) | 25 |
 
 `src/hardware.js` holds this table; `src/build.js` rewrites it into the firmware (`namespace Pins`) and generates the
 2D wiring view and the Wokwi diagrams from it, so code and drawing cannot drift apart.
@@ -94,7 +97,10 @@ Two PlatformIO projects, one `main.cpp` each (single file, sections in reading o
   and rate limited (5 s boot delay, ≥ 500 ms between commands), replies become events.
 - **`firmware/dac`** — the ESP32 decodes MP3s itself (ESP8266Audio) from its own microSD module, on HSPI
   because the 5 V module's MISO buffer is never tri-stated and would fight the RC522 on a shared bus.
-  Optional Wi-Fi provisioning portal + S3 download of missing tracks.
+  Missing tracks are fetched from an S3 bucket by card UID and cached on the SD card — the card is a
+  cache, not something you load by hand. Same setup button, captive portal and UID-debounced card
+  detection as `firmware/m5` (see Behaviour below); `microbit`'s rocker only still works as a Wi-Fi-setup
+  trigger there, it isn't read as a setup button.
 
 ### Adding a story
 
@@ -112,9 +118,9 @@ Playing: green, the ESP32 asks "still playing?" once a second so the LED clears 
 red blinking (a missing file comes back as `AA 55 … 04`). The same card left on the reader does not restart
 the track.
 
-Setup button (`m5` firmware): 1 press pauses/resumes, 2 quick presses restart the current track from 0,
-holding 5 s forgets the saved Wi-Fi network and (re)opens the setup portal for 5 minutes. There is no
-power switch — unplug the USB-C cable to turn the unit off.
+Setup button (`m5` firmware and `dacplayer`): 1 press pauses/resumes, 2 quick presses restart the current
+track from 0, holding 5 s forgets the saved Wi-Fi network and (re)opens the setup portal for 5 minutes.
+There is no power switch on either — unplug the USB-C cable to turn the unit off.
 
 The setup portal is an open hotspot named `Jukebox-Setup`; joining it usually pops the phone/laptop's own
 "sign in to network" prompt automatically (a wildcard DNS server on the ESP32 makes that work). If it
