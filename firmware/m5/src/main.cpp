@@ -545,7 +545,11 @@ class CardReader {
 
 private:
 
+    static constexpr uint32_t PRESENCE_TIMEOUT_MS = 500;   // this long unseen: treat the card as removed
+
     MFRC522 reader;
+    CardId lastId;              // whatever card we last triggered on, so a resting card can't retrigger
+    uint32_t lastSeenAt = 0;
 
 public:
 
@@ -561,15 +565,29 @@ public:
     // Chip version register: 0x91/0x92 on a real RC522; 0x00 or 0xFF means it isn't answering on SPI at all.
     uint8_t version() { return reader.PCD_ReadRegister(MFRC522::VersionReg); }
 
-    // True once per card presentation.
+    // Forget whatever card we were tracking, so its very next detection counts as fresh again
+    // (even if it never physically left the reader) — call this once a track is done with it.
+    void forget() { lastId.clear(); }
+
+    // True once when a DIFFERENT card than the one we're tracking is presented. A card that's removed
+    // and not seen again for PRESENCE_TIMEOUT_MS is forgotten too, so re-tapping the *same* card after
+    // lifting it still counts as fresh.
     bool poll(CardId& out) {
-        if (!reader.PICC_IsNewCardPresent()) return false;
-        if (!reader.PICC_ReadCardSerial()) return false;
+        const uint32_t now = millis();
 
-        out = CardId::fromUid(reader.uid.uidByte, reader.uid.size);
+        if (!reader.PICC_IsNewCardPresent() || !reader.PICC_ReadCardSerial()) {
+            if (!lastId.isEmpty() && now - lastSeenAt > PRESENCE_TIMEOUT_MS) forget();
+            return false;
+        }
 
+        const CardId id = CardId::fromUid(reader.uid.uidByte, reader.uid.size);
         reader.PICC_HaltA();
         reader.PCD_StopCrypto1();
+        lastSeenAt = now;
+
+        if (id == lastId) return false;        // same card still resting: not a new trigger
+
+        lastId = out = id;
         return true;
     }
 
@@ -921,6 +939,7 @@ private:
                 // only STOPPED means the track actually ended; PAUSED is just us, mid-pause
                 if (mode == Mode::PLAYING && event.state == N9301::PlayState::STOPPED) {
                     Serial.println("[PLAYER] finished");
+                    cards.forget();           // same card still resting can retrigger without being lifted
                     enter(Mode::IDLE);
                 }
                 break;
@@ -928,7 +947,10 @@ private:
             case Kind::ERROR:
                 Serial.printf("[PLAYER] error: %s\n", N9301::toString(event.error));
                 led.flashError();
-                if (mode == Mode::PLAYING) enter(Mode::IDLE);
+                if (mode == Mode::PLAYING) {
+                    cards.forget();           // let a retap retry immediately (e.g. after fixing the file)
+                    enter(Mode::IDLE);
+                }
                 break;
 
             case Kind::DEVICE_CHANGED:
@@ -1017,6 +1039,7 @@ public:
         player.loop();
 
         if (mode == Mode::BOOTING && player.isReady()) {
+            cards.forget();      // a card that sat there through the boot delay still gets to trigger
             enter(Mode::IDLE);
         }
 
