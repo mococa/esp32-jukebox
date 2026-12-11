@@ -269,7 +269,7 @@ function build(P) {
       { kind: 'rc522', pad: 0, name: 'RC522 reader + Dupont connectors (rails under pocket)', color: 0x4fc3f7, slope: true, box: [(W - 60) / 2, P.reader.s0, -P.reader.gap - 1.6, 60, 40, 1.6],
         extra: [[W / 2 - 10.2, P.reader.s0 + 40 - 5.1, -P.reader.gap - 1.6 - 27, 20.4, 3.2, 27]] },   // 8-pin header + female Dupont housings + wire exit below the PCB
       { kind: 'breadboard', pad: 0.3, name: 'breadboard (stuck to base)', color: 0xffee58, box: [P.breadboard.x, P.breadboard.y, P.base.inset + t, P.breadboard.w, P.breadboard.d, P.breadboard.h] },
-      { kind: 'esp32', fit: 'through', name: 'ESP32 (USB-C → left wall)', color: 0xef5350, box: [P.breadboard.x - 1, P.breadboard.y + 27.5 - 12.7, P.base.inset + t + 12.5, 55, 25.4, 4] },
+      { kind: 'esp32', fit: 'through', name: 'ESP32 (USB-C → left wall)', color: 0xef5350, box: [P.breadboard.x - 1, P.breadboard.y + P.breadboard.d / 2 - 12.7, P.base.inset + t + 12.5, 55, 25.4, 4] },
       { kind: 'deck', fit: 'outside', name: 'card deck (slot)', color: 0xffffff, deck: true, box: [(P.deck.w - 85.6) / 2, 2, 0.5, 85.6, 12, 54] },
       ...P.ghosts(P, t),
       { kind: 'pot', fit: 'through', name: 'volume pot + knob Ø24 (slope, centre)', color: 0xffa726, slope: true, box: [W / 2 - 12, P.pot.s - 12, -14, 24, 24, 14 + t + 14] },
