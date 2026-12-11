@@ -8,12 +8,11 @@
     "build": "bun src/build.js",
     "serve": "python3 -m http.server 8765 --directory dist",
     "typecheck": "bun check",
-    "check-flash-installation:win": "\"%USERPROFILE%\\.platformio\\penv\\Scripts\\pio.exe\" --version || echo Please install PlatformIO",
-    "check-flash-installation:unix": "pio --version || echo Please install PlatformIO",
-    "check-flash-installation": "if [ \"$OS\" = \"Windows_NT\" ]; then npm run check-flash-installation:win; else npm run check-flash-installation:unix; fi",
-    "flash:win": "& \"$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\" run -e esp32dev -t upload --upload-port COM3 -d \".\\firmware\\m5\"",
+    "check-flash-installation:win": "powershell -NoProfile -Command \"& \\\"\\$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\\\" --version; if (\\$LASTEXITCODE -ne 0) { Write-Host 'Please install PlatformIO'; exit 1 }\"",
+    "check-flash-installation": "bun -e \"const win = process.platform === 'win32'; const opts = { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }; const r = Bun.spawnSync(['bun', 'run', win ? 'check-flash-installation:win' : 'check-flash-installation:unix'], opts); if (r.exitCode !== 0) { process.exit(1); }\"",
+    "flash:win": "powershell -NoProfile -Command \"& \\\"\\$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\\\" run -e esp32dev -t upload --upload-port COM3 -d '.\\firmware\\m5'; exit \\$LASTEXITCODE\"",
     "flash:unix": "pio run -e esp32dev -t upload --upload-port /dev/ttyUSB0 -d \"./firmware/m5\"",
-    "flash": "if [ \"$OS\" = \"Windows_NT\" ]; then npm run flash:win; else npm run flash:unix; fi",
+    "flash": "bun -e \"const win = process.platform === 'win32'; const r = Bun.spawnSync(['bun', 'run', win ? 'flash:win' : 'flash:unix'], { stdin: 'inherit', stderr: 'inherit', stdout: 'inherit' }); if (r.exitCode !== 0) { process.exit(1); }\"",
     "preflash": "npm run check-flash-installation"
   },
   "devDependencies": {
