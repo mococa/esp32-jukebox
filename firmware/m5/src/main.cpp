@@ -40,7 +40,6 @@ namespace Pins {
     constexpr uint8_t PLAYER_TX    = 14;
     constexpr uint8_t SETUP_BUTTON = 25;
     // @pins-end
-
 }
 
 namespace Config {
@@ -56,7 +55,6 @@ namespace Config {
     constexpr uint32_t SETUP_HOLD_MS = 5000;                 // hold this long: forget Wi-Fi, reopen window
     constexpr uint32_t WIFI_RETRY_MS = 30000;                // saved network retried this often
     constexpr const char* SETUP_AP_NAME = "Jukebox-Setup";
-
 }
 
 // ============================================================
