@@ -371,12 +371,14 @@ public:
         if (n > MAX_PATH) n = MAX_PATH;
         memcpy(payload + 1, path, n);
 
+        queueHead = 0; queueLength = 0;                  // a fresh card jumps the queue, doesn't wait behind it
         state = PlayState::PLAYING;                     // optimistic; TRACK_STARTED confirms
         return enqueue(Frame::command(Command::PLAY_CONTROL, payload, n + 1));
     }
 
     bool stop() {
         using namespace N9301;
+        queueHead = 0; queueLength = 0;                  // same here: stop shouldn't wait behind stale commands
         state = PlayState::STOPPED;
         return enqueue(Frame::command(Command::PLAY_CONTROL, { static_cast<uint8_t>(PlayOp::STOP_PLAYING) }));
     }
