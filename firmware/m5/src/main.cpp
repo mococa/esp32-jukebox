@@ -583,6 +583,7 @@ private:
 
     static constexpr uint8_t SAMPLES = 8;
     static constexpr uint32_t SAMPLE_MS = 40;
+    static constexpr uint32_t FULL_SCALE_MV = 3300;   // pot wiper at 3V3; ADC_11db covers 0..~3300 mV
 
     uint8_t pin;
     uint32_t accumulator = 0;
@@ -600,18 +601,26 @@ public:
         analogSetPinAttenuation(pin, ADC_11db);
     }
 
-    // True when an averaged reading maps to a new level (0..max).
+    // True when an averaged reading maps to a new level (0..max). Uses analogReadMilliVolts(), not the
+    // raw ADC count: the ESP32's ADC is noticeably non-linear across 0..3.3 V at 11 dB attenuation and
+    // compresses hard near the top of the range, so a knob turned halfway can otherwise already read
+    // near max. analogReadMilliVolts() runs the reading through the chip's factory calibration curve
+    // first, which corrects most of that before it ever reaches this linear mV -> level scale.
     bool changed(uint8_t max, uint8_t& level) {
 
         if (millis() - lastSampleAt < SAMPLE_MS) return false;
         lastSampleAt = millis();
 
-        accumulator += analogRead(pin);
+        accumulator += analogReadMilliVolts(pin);
         if (++count < SAMPLES) return false;
 
-        const uint8_t value = (accumulator / SAMPLES) * max / 4095;
+        const uint32_t mv = accumulator / SAMPLES;
         accumulator = 0;
         count = 0;
+
+        uint32_t scaled = mv * max / FULL_SCALE_MV;
+        if (scaled > max) scaled = max;      // calibration tolerance can read a hair over full scale
+        const uint8_t value = static_cast<uint8_t>(scaled);
 
         if (value == lastLevel) return false;
         lastLevel = level = value;
