@@ -9,11 +9,14 @@
     "serve": "python3 -m http.server 8765 --directory dist",
     "typecheck": "bun check",
     "check-flash-installation:win": "powershell -NoProfile -Command \"& \\\"\\$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\\\" --version; if (\\$LASTEXITCODE -ne 0) { Write-Host 'Please install PlatformIO'; exit 1 }\"",
-    "check-flash-installation": "bun -e \"const win = process.platform === 'win32'; const opts = { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }; const r = Bun.spawnSync(['bun', 'run', win ? 'check-flash-installation:win' : 'check-flash-installation:unix'], opts); if (r.exitCode !== 0) { process.exit(1); }\"",
+    "check-flash-installation": "bun -e \"const win = process.platform === 'win32'; const r = Bun.spawnSync(['bun', 'run', win ? 'check-flash-installation:win' : 'check-flash-installation:unix'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }); if (r.exitCode !== 0) { process.exit(1); }\"",
     "flash:win": "powershell -NoProfile -Command \"& \\\"\\$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\\\" run -e esp32dev -t upload --upload-port COM3 -d '.\\firmware\\m5'; exit \\$LASTEXITCODE\"",
     "flash:unix": "pio run -e esp32dev -t upload --upload-port /dev/ttyUSB0 -d \"./firmware/m5\"",
     "flash": "bun -e \"const win = process.platform === 'win32'; const r = Bun.spawnSync(['bun', 'run', win ? 'flash:win' : 'flash:unix'], { stdin: 'inherit', stderr: 'inherit', stdout: 'inherit' }); if (r.exitCode !== 0) { process.exit(1); }\"",
-    "preflash": "npm run check-flash-installation"
+    "preflash": "npm run check-flash-installation",
+    "monitor:win": "powershell -NoProfile -Command \"& \\\"\\$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\\\" device monitor -e esp32dev -p COM3 -d '.\\firmware\\m5'; exit \\$LASTEXITCODE\"",
+    "monitor:unix": "pio device monitor -e esp32dev -p /dev/ttyUSB0 -d \"./firmware/m5\"",
+    "monitor": "bun -e \"const win = process.platform === 'win32'; const r = Bun.spawnSync(['bun', 'run', win ? 'monitor:win' : 'monitor:unix'], { stdin: 'inherit', stderr: 'inherit', stdout: 'inherit' }); if (r.exitCode !== 0) { process.exit(1); }\""
   },
   "devDependencies": {
     "@types/bun": "latest"
