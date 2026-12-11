@@ -96,27 +96,39 @@ const VARIANTS = {
   // ESP32 decodes MP3 itself (own SD module, no N9301) → internal DAC (GPIO25, mono) → a Rockbox Cube
   // (59×59×59 mm) mounted fully inside, fed by a short internal AUX lead and an internal USB-5V tap off
   // the jukebox's own rail — no external jack, no external USB, nothing pokes through the wall at all.
-  // The cube needs 59 mm of height AND 59 mm of depth at the same time, and the stock 110×110 footprint
-  // can't give it both without colliding with the card deck (which needs nearly the full width in the
-  // same back region) — so this variant grows the whole case (depth 110→165, back height 70→130) and
-  // pushes the deck further back to clear the cube entirely; every other variant is unaffected, this is
-  // the only one with these overrides. It also drops the 82 mm prototyping breadboard for direct wiring
-  // / a small perfboard: even at the larger size the breadboard and the cube don't both fit the depth
-  // available in front of the deck, and a soldered final build is the better call here anyway — a
-  // breadboard isn't meant to survive being carried around inside a toy.
+  // Third attempt — the first two were wrong (guessed the cube's speaker face, then guessed a flattened
+  // slope nobody wanted). Per the actual photos: the cube and the breadboard sit side by side on the
+  // floor (a "T" footprint, not stacked), and the slope/reader/card ride on top of THAT base, same depth
+  // (110 mm) as every other variant — only the width grows a little, to fit the cube and the real 82 mm
+  // breadboard side by side, and the back wall grows to carry a slope that's if anything steeper than the
+  // original 17.7°. The card deck sits above the cube, in the headroom the taller back wall now has.
+  // The pot moves off the slope entirely — mounted straight up through the roof instead of normal to the
+  // sloped surface, since it needs to clear the cube below it rather than follow the slope's angle.
+  // Fourth attempt, now from an exact diagram: four quadrants. Left-front: the slope, card and reader
+  // (unchanged Hf — they never needed the taller front, that was my own mistake). Right-front: the
+  // breadboard, the knob (vertical, off the slope), the SD module. Left-back: the cube. Right-back: the
+  // deck, at the same (low) height as the cube beside it, not stacked above it. Only the back wall grows,
+  // for the cube; the width grows to fit the cube and deck side by side back there.
   dac_cube: {
     label: 'ESP32 decodes MP3 (SD module) → Rockbox Cube speaker, fully internal, no screws',
-    D: 165, Hb: 130,
-    deck: { w: 88, g: 16, wall: 2, zb: 33, y0: 145, lean: 12 },   // pushed back from 80: clears the cube
+    // D grows a little over the stock 110 mm (and Hb with it, keeping the same ~30° slope) — the left
+    // column stacks the card/reader's own footprint *in front of* the cube, front-to-back, and 110 mm
+    // isn't enough depth to hold an 85.6 mm card's footprint on the slope AND a 59 mm cube behind it
+    // without the two colliding; this is the minimum bump the fit check converges on.
+    W: 125, D: 128, Hb: 108,
+    card: { w: 56, h: 88, depth: 1.5, pad: 2.0, s0: 8, notchR: 9, notchX: 50, notchDepth: 3.0, x: 3 },   // portrait, left-front
+    reader: { w: 60, h: 40, pcb: 1.6, gap: 5.0, lip: 1.5, rail: 2.2, s0: 10, x: 2 },                     // under the card, left-front (PCB is 60 mm, not the card's 56); x:2 clears the left wall
+    pot: { s: 20, x: 100, d: 7.4, flat: true },                // right-front; vertical, not through the slope
+    deck: { w: 56, x: 68, g: 16, wall: 2, zb: 3, y0: 100, lean: 12 },   // right-back, same floor level as the cube beside it (x:68 clears the cube's right edge)
     jack: null,
-    grille: { y: 55, z: 33, hole: 3, pitch: 4.5, R: 26, wall: 'back' },   // behind the cube's assumed driver face
+    grille: { y: 32.5, z: 32.5, hole: 3, pitch: 4.5, R: 26, wall: 'back' },   // behind the cube's mesh-wrapped face
     rocker: null,
-    btn: { y: 65, z: 20, d: 6 },                              // moved from the BASE default: clears the SD module ghost
+    btn: { y: 40, z: 20, d: 6 },                               // right wall, front — clear of the deck/cube further back
     sd: true,
-    breadboard: { x: 4, y: 4, w: 58, d: 28, h: 10 },          // ESP32 footprint only: soldered/perfboard, no breadboard
-    cube: { x: 25, y: 80, z: 3, w: 60, d: 60, h: 60 },        // 59 mm cube + ~1 mm clearance; back face against the grille
+    breadboard: { x: 4, y: 5, w: 82, d: 55, h: 10 },           // the real 82mm breadboard, front (floor level, under the slope's recess)
+    cube: { x: 7, y: 63, z: 3, w: 59, d: 59, h: 59 },          // left-back, behind the card/reader/breadboard's own footprint; 1mm short of the perforated back wall
     ghosts: (P, t) => [
-      { kind: 'sdModule', name: 'microSD module, upside down, Dupont connectors up (base, front-right)', color: 0xab47bc, box: [64, 32, P.base.inset + t, 42, 24, 24] },
+      { kind: 'sdModule', name: 'microSD module, upside down, Dupont connectors up (base, right-front)', color: 0xab47bc, box: [95, 40, P.base.inset + t, 24, 20, 10] },
       { kind: 'cubeSpeaker', fit: 'inside', pad: 0, name: "Rockbox Cube 59×59×59 mm (internal, measure yours — port-face layout assumed, not confirmed)", color: 0x66bb6a, box: [P.cube.x, P.cube.y, P.cube.z, P.cube.w, P.cube.d, P.cube.h] },
     ],
   },
@@ -149,10 +161,11 @@ function build(P) {
     .intersect(Manifold.extrude(roundRect(W - 2 * t, D - 2 * t, P.r - t).translate([t, t]), Hb).translate([0, 0, -1]));
   let shell = outerWedge.subtract(innerWedge);
 
-  // deck slot (leaning back): walls unioned, cavity cut through the slope
-  {
-    const { w, g, wall, zb, y0, lean } = P.deck;
-    const place = (m) => m.rotate([-lean, 0, 0]).translate([(W - w) / 2, y0, zb]);
+  // deck slot (leaning back): walls unioned, cavity cut through the slope; null to omit (no spare-card
+  // storage — e.g. dac_cube, where an 88 mm-wide deck and the speaker can't both fit the depth)
+  if (P.deck) {
+    const { w, g, wall, zb, y0, lean, x: dx = (W - w) / 2 } = P.deck;   // x: override to offset sideways, default centred
+    const place = (m) => m.rotate([-lean, 0, 0]).translate([dx, y0, zb]);
     const outer = place(box(-wall, -wall, -wall, w + wall, g + wall, BIG)).intersect(outerWedge);
     const cavity = place(box(0, 0, 0, w, g, BIG));
     shell = shell.add(outer).subtract(cavity);
@@ -160,7 +173,7 @@ function build(P) {
 
   // reader rails under the slope: two C-rails + front end stops; PCB slides in from the back
   {
-    const { w, h, pcb, gap, lip, rail, s0 } = P.reader;
+    const { w, h, pcb, gap, lip, rail, s0, x: rx = (W - w) / 2 } = P.reader;   // x: override to offset sideways, default centred
     const zBot = -gap - pcb, zLip = zBot - lip;
     const len = h + 6;
     const railAt = (xe, dir) => { // dir = -1 left rail, +1 right rail
@@ -169,18 +182,18 @@ function build(P) {
       const stop = box(0, 0, zLip, 4, 2, 0).translate([dir < 0 ? xe - 0.3 : xe - 3.7, s0 - 2, 0]);
       return Manifold.union([body, lipBar, stop]);
     };
-    const xl = (W - w) / 2, xr = (W + w) / 2;
+    const xl = rx, xr = rx + w;
     shell = shell.add(onSlope(Manifold.union([railAt(xl, -1), railAt(xr, +1)])).intersect(outerWedge));
   }
 
   // card pocket + thumb notch. The slope is only 2.1 mm thick, so a 2 mm pad is added underneath the pocket
   // area first: pocket floor = 2.6 mm, notch floor = 1.1 mm, nothing breaks through to the reader.
   {
-    const { w, h, depth, pad, s0, notchR, notchX, notchDepth } = P.card;
-    const padBlock = box((W - w) / 2 - 4, s0 - 1, -(tz + pad), (W + w) / 2 + 4, s0 + h + 4, 0);
+    const { w, h, depth, pad, s0, notchR, notchX, notchDepth, x: cx = (W - w) / 2 } = P.card;   // x: override to offset sideways
+    const padBlock = box(cx - 4, s0 - 1, -(tz + pad), cx + w + 4, s0 + h + 4, 0);
     shell = shell.add(onSlope(padBlock).intersect(outerWedge));
-    const pocket = box((W - w) / 2, s0, -depth, (W + w) / 2, s0 + h, 50);
-    const notch = Manifold.cylinder(50 + notchDepth, notchR, notchR, 48).translate([notchX, s0, -notchDepth]);
+    const pocket = box(cx, s0, -depth, cx + w, s0 + h, 50);
+    const notch = Manifold.cylinder(50 + notchDepth, notchR, notchR, 48).translate([notchX, s0, -notchDepth]);   // notchX stays absolute world-X
     shell = shell.subtract(onSlope(pocket.add(notch)));
   }
 
@@ -206,7 +219,10 @@ function build(P) {
     shell = shell.subtract(holeY(led.x, -1, led.z, led.d, t + 2));
     if (rocker) shell = shell.subtract(holeY(rocker.x, D - t - 1, rocker.z, rocker.d, t + 2));
     if (btn) shell = shell.subtract(holeX(W - t - 1, btn.y, btn.z, btn.d, t + 2));
-    shell = shell.subtract(onSlope(Manifold.cylinder(2 * t + 20, pot.d / 2, pot.d / 2, 48).translate([W / 2, pot.s, -t - 10])));
+    // flat: a straight vertical bore through the roof at world (pot.x ?? W/2, pot.s), independent of the
+    // slope's own angle — for when the pot needs to clear something underneath it rather than follow it.
+    if (pot.flat) shell = shell.subtract(Manifold.cylinder(Hb + 20, pot.d / 2, pot.d / 2, 48).translate([pot.x ?? W / 2, pot.s, -5]));
+    else shell = shell.subtract(onSlope(Manifold.cylinder(2 * t + 20, pot.d / 2, pot.d / 2, 48).translate([W / 2, pot.s, -t - 10])));
     shell = shell.subtract(box(-1, usb.y - usb.w / 2, usb.z - usb.h / 2, t + 1, usb.y + usb.w / 2, usb.z + usb.h / 2));
     if (jack) shell = shell.subtract(holeX(-1, jack.y, jack.z, jack.d, t + 2));
     if (grille) {
@@ -253,8 +269,11 @@ function build(P) {
       nubs.push(left, right);
     }
     base = base.add(Manifold.union(nubs));
-    // breadboard guide ribs (L at the two back corners, 0.4 mm off the board), 1 mm tall
-    const bb = P.breadboard, z0 = inset + t, yb = bb.y + bb.d, yMax = D - t - clear - 0.2;   // ribs stay inside the plate outline
+    // breadboard guide ribs (L at the two back corners, 0.4 mm off the board), 1 mm tall. Capped to a short
+    // run past the board's back edge (just enough to locate it) rather than the full plate depth, so they
+    // don't reach into whatever sits behind the breadboard (e.g. dac_cube's speaker).
+    const bb = P.breadboard, z0 = inset + t, yb = bb.y + bb.d;
+    const yMax = Math.min(D - t - clear - 0.2, yb + 20, (P.cube?.y ?? Infinity) - 1);
     base = base.add(Manifold.union([
       box(bb.x - 1.6, yb + 0.4, z0, bb.x + 10, yMax, z0 + 1), box(bb.x - 1.6, yb - 10, z0, bb.x - 0.4, yMax, z0 + 1),
       box(bb.x + bb.w - 10, yb + 0.4, z0, bb.x + bb.w + 1.6, yMax, z0 + 1), box(bb.x + bb.w + 0.4, yb - 10, z0, bb.x + bb.w + 1.6, yMax, z0 + 1),
@@ -265,14 +284,22 @@ function build(P) {
   const layout = {
     slopeDeg: +aDeg.toFixed(1), outer: [W, D, Hf, Hb], tiltSlopeFrame: { originZ: Hf, rotX: aDeg },
     parts: [
-      { kind: 'card', fit: 'outside', name: 'playing card (in pocket)', color: 0xffffff, slope: true, box: [(W - 85.6) / 2, P.card.s0 + 0.7, -P.card.depth, 85.6, 54, 0.76] },
-      { kind: 'rc522', pad: 0, name: 'RC522 reader + Dupont connectors (rails under pocket)', color: 0x4fc3f7, slope: true, box: [(W - 60) / 2, P.reader.s0, -P.reader.gap - 1.6, 60, 40, 1.6],
-        extra: [[W / 2 - 10.2, P.reader.s0 + 40 - 5.1, -P.reader.gap - 1.6 - 27, 20.4, 3.2, 27]] },   // 8-pin header + female Dupont housings + wire exit below the PCB
+      // card's physical size never changes (ISO ID-1, 85.6 x 54); orientation does — landscape (long side
+      // across the width) by default, portrait when a variant's pocket is narrower than it is deep.
+      { kind: 'card', fit: 'outside', name: 'playing card (in pocket)', color: 0xffffff, slope: true,
+        box: (() => { const [cx, cy] = P.card.w > P.card.h ? [85.6, 54] : [54, 85.6]; const px = P.card.x ?? (W - P.card.w) / 2 + (P.card.w - cx) / 2; return [px, P.card.s0 + 0.7, -P.card.depth, cx, cy, 0.76]; })() },
+      { kind: 'rc522', pad: 0, name: 'RC522 reader + Dupont connectors (rails under pocket)', color: 0x4fc3f7, slope: true,
+        box: (() => { const rx = P.reader.x ?? (W - P.reader.w) / 2 + (P.reader.w - 60) / 2; return [rx, P.reader.s0, -P.reader.gap - 1.6, 60, 40, 1.6]; })(),
+        extra: (() => { const rx = P.reader.x ?? (W - P.reader.w) / 2 + (P.reader.w - 60) / 2; return [[rx + 30 - 10.2, P.reader.s0 + 40 - 5.1, -P.reader.gap - 1.6 - 27, 20.4, 3.2, 27]]; })() },   // 8-pin header + female Dupont housings + wire exit below the PCB
       { kind: 'breadboard', pad: 0.3, name: 'breadboard (stuck to base)', color: 0xffee58, box: [P.breadboard.x, P.breadboard.y, P.base.inset + t, P.breadboard.w, P.breadboard.d, P.breadboard.h] },
       { kind: 'esp32', fit: 'through', name: 'ESP32 (USB-C → left wall)', color: 0xef5350, box: [P.breadboard.x - 1, P.breadboard.y + P.breadboard.d / 2 - 12.7, P.base.inset + t + 12.5, 55, 25.4, 4] },
-      { kind: 'deck', fit: 'outside', name: 'card deck (slot)', color: 0xffffff, deck: true, box: [(P.deck.w - 85.6) / 2, 2, 0.5, 85.6, 12, 54] },
+      // same landscape/portrait awareness as the main card ghost above
+      ...(P.deck ? [{ kind: 'deck', fit: 'outside', name: 'card deck (slot)', color: 0xffffff, deck: true,
+          box: (() => { const cx = P.deck.w > 70 ? 85.6 : 54; return [(P.deck.w - cx) / 2, 2, 0.5, cx, 12, 54]; })() }] : []),
       ...P.ghosts(P, t),
-      { kind: 'pot', fit: 'through', name: 'volume pot + knob Ø24 (slope, centre)', color: 0xffa726, slope: true, box: [W / 2 - 12, P.pot.s - 12, -14, 24, 24, 14 + t + 14] },
+      P.pot.flat
+        ? { kind: 'pot', fit: 'through', name: 'volume pot + knob Ø24 (vertical, off the slope)', color: 0xffa726, box: [(P.pot.x ?? W / 2) - 12, P.pot.s - 12, zTop(P.pot.s) - 14, 24, 24, 30] }
+        : { kind: 'pot', fit: 'through', name: 'volume pot + knob Ø24 (slope, centre)', color: 0xffa726, slope: true, box: [W / 2 - 12, P.pot.s - 12, -14, 24, 24, 14 + t + 14] },
       ...(P.rocker ? [{ kind: 'rocker', fit: 'through', name: 'rocker switch KCD1-105, Ø23 bezel (back wall)', color: 0x8d6e63, box: [P.rocker.x - 11.5, D - t - 22, P.rocker.z - 11.5, 23, 22 + t + 2, 23], fitBox: [P.rocker.x - 10, D - t - 22, P.rocker.z - 10, 20, 22 + t + 2, 20] }] : []),
       ...(P.btn ? [{ kind: 'button', fit: 'through', name: 'setup button, tactile (right wall — measure!)', color: 0x66bb6a, box: [W - t - 8, P.btn.y - 4, P.btn.z - 4, 8, 8, 8] }] : []),
       { kind: 'led', fit: 'through', name: 'RGB LED (front wall)', color: 0xf06292, box: [P.led.x - 2.5, -1, P.led.z - 2.5, 5, 2.5 + t + 8, 5] },
@@ -285,7 +312,7 @@ function build(P) {
   const pad = 0.6;
   const floor = box(-1, -1, -2, W + 1, D + 1, P.base.inset + t);
   const free = innerWedge.subtract(shell).subtract(base).subtract(floor);
-  const deckPlace = (m) => m.rotate([-P.deck.lean, 0, 0]).translate([(W - P.deck.w) / 2, P.deck.y0, P.deck.zb]);
+  const deckPlace = (m) => m.rotate([-P.deck.lean, 0, 0]).translate([P.deck.x ?? (W - P.deck.w) / 2, P.deck.y0, P.deck.zb]);
   const world = (p, grow) => {
     const [x, y, z, w, d, h] = p.fitBox ?? p.box;
     const onPlate = !p.slope && !p.deck && z <= P.base.inset + t + 0.01;   // resting on the base: no clearance needed below
