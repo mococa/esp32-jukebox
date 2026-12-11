@@ -556,6 +556,9 @@ public:
         reader.PCD_Init();
     }
 
+    // Chip version register: 0x91/0x92 on a real RC522; 0x00 or 0xFF means it isn't answering on SPI at all.
+    uint8_t version() { return reader.PCD_ReadRegister(MFRC522::VersionReg); }
+
     // True once per card presentation.
     bool poll(CardId& out) {
         if (!reader.PICC_IsNewCardPresent()) return false;
@@ -945,6 +948,31 @@ private:
 
 public:
 
+    // One-shot diagnostic, meant to be called right after begin(): is the RC522 actually answering on
+    // SPI, and what are the live pin/ADC readings. Doesn't touch the N9301 — its boot delay means there's
+    // nothing useful to ask it yet.
+    void health() {
+        Serial.println("[HEALTH] ------------------------------------------------");
+
+        const uint8_t rfidVersion = cards.version();
+        if (rfidVersion == 0x00 || rfidVersion == 0xFF) {
+            Serial.printf(
+                "[HEALTH] RC522: NOT RESPONDING (read 0x%02X) -- check CS=%u SCK=%u MOSI=%u MISO=%u RST=%u, "
+                "and that it's on 3V3, not 5V\n",
+                rfidVersion, Pins::RFID_CS, Pins::SPI_SCK, Pins::SPI_MOSI, Pins::SPI_MISO, Pins::RFID_RST);
+        } else {
+            Serial.printf("[HEALTH] RC522: OK (version 0x%02X)\n", rfidVersion);
+        }
+
+        Serial.printf("[HEALTH] player UART: Serial2 RX=%u TX=%u @ 9600 8N1, ignoring commands for %lu ms\n",
+                      Pins::PLAYER_RX, Pins::PLAYER_TX, (unsigned long)Config::PLAYER_BOOT_DELAY_MS);
+        Serial.printf("[HEALTH] pot GPIO %u raw=%d, setup button GPIO %u state=%s\n",
+                      Pins::POT, analogRead(Pins::POT), Pins::SETUP_BUTTON,
+                      digitalRead(Pins::SETUP_BUTTON) == LOW ? "pressed" : "released");
+
+        Serial.println("[HEALTH] ------------------------------------------------");
+    }
+
     void begin() {
 
         led.begin();
@@ -1035,6 +1063,7 @@ void serialConsole() {
 void setup() {
     Serial.begin(115200);
     jukebox.begin();
+    jukebox.health();
 }
 
 void loop() {
