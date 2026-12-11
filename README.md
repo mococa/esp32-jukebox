@@ -116,6 +116,10 @@ Setup button (`m5` firmware): 1 press pauses/resumes, 2 quick presses restart th
 holding 5 s forgets the saved Wi-Fi network and (re)opens the setup portal for 5 minutes. There is no
 power switch — unplug the USB-C cable to turn the unit off.
 
+The setup portal is an open hotspot named `Jukebox-Setup`; joining it usually pops the phone/laptop's own
+"sign in to network" prompt automatically (a wildcard DNS server on the ESP32 makes that work). If it
+doesn't, visit `http://192.168.4.1/` yourself.
+
 ## Repository
 
 ```

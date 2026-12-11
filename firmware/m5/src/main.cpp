@@ -17,6 +17,7 @@
 #include <functional>
 #include <WiFi.h>
 #include <WebServer.h>
+#include <DNSServer.h>
 #include <Preferences.h>
 
 // ============================================================
@@ -699,7 +700,8 @@ public:
 // WI-FI SETUP  (credentials only: the N9301 has no network role)
 //
 //  No saved network at boot → setup window opens straight away.
-//  Setup window: hotspot "Jukebox-Setup", form at http://192.168.4.1/
+//  Setup window: open hotspot "Jukebox-Setup". A wildcard DNS server makes most phones/laptops pop their
+//  own "sign in to network" prompt automatically; otherwise visit http://192.168.4.1/ yourself.
 //  Saving a network connects; the window closes once the link is up.
 // ============================================================
 
@@ -713,6 +715,7 @@ private:
 <body><h2>Jukebox Wi-Fi setup</h2><form action="/save" method="POST"><label>Network name</label><input name="ssid" required><label>Password</label><input name="password" type="password"><button type="submit">Save and connect</button></form></body></html>)HTML";
 
     WebServer server { 80 };
+    DNSServer dns;                      // wildcard DNS: every lookup resolves to us, so phones detect a captive portal
     String ssid;
     String password;
 
@@ -755,6 +758,7 @@ private:
         if (!portalOpen) {
             WiFi.mode(WIFI_AP_STA);
             WiFi.softAP(Config::SETUP_AP_NAME);            // open network: no password
+            dns.start(53, "*", WiFi.softAPIP());            // every DNS lookup resolves to us
             server.begin();
             portalOpen = true;
             Serial.printf("[WIFI] setup window open: join \"%s\", then http://%s/\n",
@@ -766,6 +770,7 @@ private:
     void closePortal(const char* why) {
         if (!portalOpen) return;
         server.stop();
+        dns.stop();
         WiFi.softAPdisconnect(true);
         WiFi.mode(WIFI_STA);
         portalOpen = false;
@@ -780,9 +785,10 @@ public:
         WiFi.mode(WIFI_STA);
         server.on("/", HTTP_GET, [this]() { server.send(200, "text/html", PAGE); });
         server.on("/save", HTTP_POST, [this]() { handleSave(); });
-        // a plain 404 here (not the page) keeps OS captive-portal probes from auto-opening a browser;
-        // visit http://192.168.4.1/ yourself to reach the form.
-        server.onNotFound([this]() { server.send(404, "text/plain", "Not found"); });
+        // every unmatched path gets the page too: combined with the wildcard DNS server in openPortal(),
+        // this is what makes a phone/laptop's own connectivity check land here and pop the "sign in to
+        // network" prompt automatically, instead of needing to type 192.168.4.1 by hand.
+        server.onNotFound([this]() { server.send(200, "text/html", PAGE); });
 
         Preferences prefs;
         prefs.begin(NVS_NAMESPACE, true);
@@ -811,6 +817,7 @@ public:
         const uint32_t now = millis();
 
         if (portalOpen) {
+            dns.processNextRequest();
             server.handleClient();
             if ((int32_t)(now - portalUntil) >= 0) closePortal("timeout");
         }
