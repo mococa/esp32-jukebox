@@ -234,13 +234,20 @@ async function loadGhosts(variant) {
     m.position.set(x, y, z);
     const anchor = new THREE.Object3D(); anchor.position.set(w / 2, d / 2, h / 2); m.add(anchor);
     let holder = m;
+    // 'ZYX' so the euler composes as Rz·Rx, matching how case.js builds these frames
+    // (.rotate([x,0,0]).rotate([0,0,z])). Three's default 'XYZ' is Rx·Rz and tilts them the wrong way.
     if (p.slope) {
+      const f = layout.tiltSlopeFrame;
       holder = new THREE.Group(); holder.add(m);
-      holder.rotation.x = rad(layout.tiltSlopeFrame.rotX); holder.position.z = layout.tiltSlopeFrame.originZ;
+      holder.rotation.order = 'ZYX';
+      holder.rotation.set(rad(f.rotX), 0, rad(f.rotZ || 0));
+      holder.position.set(f.originX || 0, f.originY || 0, f.originZ);
     } else if (p.deck) {
+      const f = layout.deckFrame;
       holder = new THREE.Group(); holder.add(m);
-      holder.rotation.x = -rad(layout.deck.lean);
-      holder.position.set((layout.outer[0] - layout.deck.w) / 2, layout.deck.y0, layout.deck.zb);
+      holder.rotation.order = 'ZYX';
+      holder.rotation.set(rad(f.rotX), 0, rad(f.rotZ || 0));
+      holder.position.set(f.x, f.y, f.z);
     }
     const el = document.createElement('div'); el.className = 'lbl'; el.textContent = p.name.replace(/ \(.*/, '');
     const lbl = new CSS2DObject(el); anchor.add(lbl); labels.push(lbl);
