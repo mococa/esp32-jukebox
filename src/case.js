@@ -366,7 +366,8 @@ function build(P) {
       P.pot.wall === 'front'
         ? { kind: 'pot', fit: 'through', name: 'volume pot + knob Ø24 (front wall, facing forward)', color: 0xffa726, box: [P.pot.x - 12, -1, P.pot.z - 12, 24, t + 22, 24] }
         : P.pot.wall === 'right'
-        ? { kind: 'pot', fit: 'through', name: 'volume pot + knob Ø24 (right wall)', color: 0xffa726, box: [W - t - 22, P.pot.y - 12, P.pot.z - 12, 22 + t + 2, 24, 24] }
+        // x origin is the inner wall face minus 14: the pot model puts its panel nut at local 14
+        ? { kind: 'pot', fit: 'through', axis: 'x+', name: 'volume pot + knob Ø24 (right wall)', color: 0xffa726, box: [W - t - 14, P.pot.y - 12, P.pot.z - 12, 30, 24, 24] }
         : P.pot.flat
         ? { kind: 'pot', fit: 'through', name: 'volume pot + knob Ø24 (vertical, off the slope)', color: 0xffa726, box: [(P.pot.x ?? W / 2) - 12, P.pot.s - 12, shellZTop(P.pot.s) - 14, 24, 24, 30] }
         : { kind: 'pot', fit: 'through', name: 'volume pot + knob Ø24 (slope, centre)', color: 0xffa726, slope: true, box: [W / 2 - 12, P.pot.s - 12, -14, 24, 24, 14 + t + 14] },
@@ -375,7 +376,7 @@ function build(P) {
         ? { kind: 'button', fit: 'through', name: 'setup button, tactile (roof — measure!)', color: 0x66bb6a, box: [P.btn.x - 4, P.btn.y - 4, Hb - t - 8, 8, 8, 8 + t + 2] }
         : { kind: 'button', fit: 'through', name: 'setup button, tactile (right wall — measure!)', color: 0x66bb6a, box: [W - t - 8, P.btn.y - 4, P.btn.z - 4, 8, 8, 8] }] : []),
       P.led.wall === 'right'
-        ? { kind: 'led', fit: 'through', name: 'RGB LED (right wall)', color: 0xf06292, box: [W - t - 8, P.led.y - 2.5, P.led.z - 2.5, 8 + t + 1, 5, 5] }
+        ? { kind: 'led', fit: 'through', axis: 'x+', name: 'RGB LED (right wall)', color: 0xf06292, box: [W - t - 8, P.led.y - 2.5, P.led.z - 2.5, 8 + t + 1, 5, 5] }
         : { kind: 'led', fit: 'through', name: 'RGB LED (front wall)', color: 0xf06292, box: [P.led.x - 2.5, -1, P.led.z - 2.5, 5, 2.5 + t + 8, 5] },
     ],
     deck: P.deck,

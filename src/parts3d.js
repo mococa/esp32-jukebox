@@ -238,20 +238,24 @@ const builders = {
     for (let i = 0; i < 3; i++) { const lug = box(2, 0.5, 3, M.metal(0xd4af37)); at(lug, w - 1.5, cy - 2.5 + i * 2.5, cz - 4); g.add(lug); }
     return g;
   },
-  pot({ w, d, h, t = 2 }) {
-    // local z: 0 = inside end of the can, wall at z = 14..16, knob above. Centre at (w/2, d/2).
-    const g = new THREE.Group(); const cx = w / 2, cy = d / 2;
-    const can = alongZ(cyl(8, 10, M.metal(0xb0b0b0))); at(can, cx, cy, 5); g.add(can);
-    const bush = alongZ(cyl(3.5, 8, M.metal(0xd8d8d8))); at(bush, cx, cy, 14); g.add(bush);
-    const nut = alongZ(cyl(5.5, 2, M.metal(0xc0c0c0), 6)); at(nut, cx, cy, 17); g.add(nut);
-    const shaft = alongZ(cyl(3, 14, M.metal(0xdddddd))); at(shaft, cx, cy, 23); g.add(shaft);
+  // axis 'z+' (default) points the shaft up; 'x+' lays it on its side pointing out of the right wall.
+  // Built along +z about a centred cross-section, then turned, so the shaft always exits the panel.
+  pot({ w, d, h, t = 2, axis = 'z+' }) {
+    const g = new THREE.Group(); const inner = new THREE.Group(); g.add(inner);
+    if (axis === 'x+') { inner.rotation.y = Math.PI / 2; inner.position.set(0, d / 2, h / 2); }
+    else inner.position.set(w / 2, d / 2, 0);
+    const cx = 0, cy = 0; const gg = inner;
+    const can = alongZ(cyl(8, 10, M.metal(0xb0b0b0))); at(can, cx, cy, 5); gg.add(can);
+    const bush = alongZ(cyl(3.5, 8, M.metal(0xd8d8d8))); at(bush, cx, cy, 14); gg.add(bush);
+    const nut = alongZ(cyl(5.5, 2, M.metal(0xc0c0c0), 6)); at(nut, cx, cy, 17); gg.add(nut);
+    const shaft = alongZ(cyl(3, 14, M.metal(0xdddddd))); at(shaft, cx, cy, 23); gg.add(shaft);
     const knurl = new THREE.MeshStandardMaterial({ color: 0xe0e0e0, metalness: 0.95, roughness: 0.25, bumpScale: 0.3, bumpMap: canvasTex('knurl', [256, 64], (g2, W, H) => {
       for (let x = 0; x < W; x++) { const v = 128 + 120 * Math.sin(x * Math.PI / 4); g2.fillStyle = `rgb(${v},${v},${v})`; g2.fillRect(x, 0, 1, H); }
     }, { repeat: 8, srgb: false }) });
-    const knob = alongZ(cyl(12, 12, knurl, 64)); at(knob, cx, cy, 18 + 6); g.add(knob);
-    const cap = alongZ(cyl(12.2, 1.5, M.metal(0xeeeeee), 64)); at(cap, cx, cy, 30 - 0.75); g.add(cap);
-    const pointer = box(1.2, 8, 0.4, M.black()); at(pointer, cx, cy + 6, 30 + 0.2); g.add(pointer);
-    for (let i = 0; i < 3; i++) { const leg = box(2.5, 0.6, 5, M.metal()); at(leg, cx - 5 + i * 5, cy - 8.5, 3); g.add(leg); }
+    const knob = alongZ(cyl(12, 12, knurl, 64)); at(knob, cx, cy, 18 + 6); gg.add(knob);
+    const cap = alongZ(cyl(12.2, 1.5, M.metal(0xeeeeee), 64)); at(cap, cx, cy, 30 - 0.75); gg.add(cap);
+    const pointer = box(1.2, 8, 0.4, M.black()); at(pointer, cx, cy + 6, 30 + 0.2); gg.add(pointer);
+    for (let i = 0; i < 3; i++) { const leg = box(2.5, 0.6, 5, M.metal()); at(leg, cx - 5 + i * 5, cy - 8.5, 3); gg.add(leg); }
     return g;
   },
   rocker({ w, d, h }) {
@@ -264,14 +268,18 @@ const builders = {
     for (let i = 0; i < 2; i++) { const tab = box(6, 6, 0.8, M.metal()); at(tab, cx, 3, cz - 4 + i * 8); g.add(tab); }
     return g;
   },
-  led({ w, d, h }) {
-    // axis along y: dome at y 0..6 (outside + wall), legs behind
-    const g = new THREE.Group(); const cx = w / 2, cz = h / 2;
+  // axis 'y-' (default) points the dome out of the front wall; 'x+' turns it to exit the right wall.
+  // Built along +y from the dome about a centred cross-section, then turned so the dome leads.
+  led({ w, d, h, axis = 'y-' }) {
+    const g = new THREE.Group(); const inner = new THREE.Group(); g.add(inner);
+    if (axis === 'x+') { inner.rotation.z = Math.PI / 2; inner.position.set(w, d / 2, h / 2); }
+    else inner.position.set(w / 2, 0, h / 2);
+    const cx = 0, cz = 0, gg = inner;
     const glass = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 0.7, thickness: 2, roughness: 0.15, emissive: 0x2244ff, emissiveIntensity: 0.6 });
-    const body = cyl(2.5, 5, glass, 32); at(body, cx, 3.5, cz); g.add(body);
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(2.5, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), glass); dome.rotation.x = -Math.PI / 2; at(dome, cx, 1, cz); g.add(dome);
-    const flange = cyl(2.9, 0.8, glass, 32); at(flange, cx, 6, cz); g.add(flange);
-    for (let i = 0; i < 4; i++) { const leg = box(0.5, 6, 0.5, M.metal(0xbbbbbb)); at(leg, cx - 1.9 + i * 1.27, 9.5, cz); g.add(leg); }
+    const body = cyl(2.5, 5, glass, 32); at(body, cx, 3.5, cz); gg.add(body);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(2.5, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2), glass); dome.rotation.x = -Math.PI / 2; at(dome, cx, 1, cz); gg.add(dome);
+    const flange = cyl(2.9, 0.8, glass, 32); at(flange, cx, 6, cz); gg.add(flange);
+    for (let i = 0; i < 4; i++) { const leg = box(0.5, 6, 0.5, M.metal(0xbbbbbb)); at(leg, cx - 1.9 + i * 1.27, 9.5, cz); gg.add(leg); }
     return g;
   },
 };
@@ -280,5 +288,5 @@ export function buildPart(p) {
   const [, , , w, d, h] = p.box;
   const b = builders[p.kind];
   if (!b) { const m = box(w, d, h, M.plastic(p.color, { transparent: true, opacity: 0.45 })); at(m, w / 2, d / 2, h / 2); const g = new THREE.Group(); g.add(m); return g; }
-  return b({ w, d, h });
+  return b({ w, d, h, axis: p.axis });
 }
