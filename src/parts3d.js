@@ -104,7 +104,11 @@ const builders = {
     const n = Math.floor(d / 1.0);
     for (let i = 0; i < n; i++) {
       const side = M.white();
-      const front = new THREE.MeshStandardMaterial({ map: cardArt(`card:${i % 4}`, ['Dinosaurs', 'Space', 'Lullabies', 'Pirates'][i % 4], (i * 67) % 360), roughness: 0.5 });
+      // cardArt is drawn landscape (856x540); a card standing portrait in a narrow slot needs the
+      // texture turned a quarter, otherwise the art is squashed onto the transposed face
+      let map = cardArt(`card:${i % 4}`, ['Dinosaurs', 'Space', 'Lullabies', 'Pirates'][i % 4], (i * 67) % 360);
+      if (h > w) { map = map.clone(); map.needsUpdate = true; map.center.set(0.5, 0.5); map.rotation = Math.PI / 2; }
+      const front = new THREE.MeshStandardMaterial({ map, roughness: 0.5 });
       // card standing: thickness along y, art on the -y face (faces the front of the box)
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.76, h), [side, side, side, front, side, side]);
       m.castShadow = true; at(m, w / 2, 0.5 + i * 1.0, h / 2); g.add(m);

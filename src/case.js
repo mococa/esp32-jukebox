@@ -112,11 +112,13 @@ const VARIANTS = {
     // 88 wide (the 82 mm breadboard + walls), 162 deep, flat roof at 66 (the 59 mm cube + floor + wall).
     // Hf is the slope's LOW edge, where it meets the right wall; it climbs 20° across the width to the roof.
     W: 88, D: 162, Hf: 44.2, Hb: 66,
-    notch: { axis: 'x', xBot: 88, run: 60, y0: 2, y1: 98 },   // channel down the length; slope falls to the right wall
+    notch: { axis: 'x', xBot: 88, run: 60, y0: 0, y1: 98 },   // channel down the length; slope falls to the right wall.
+    // y0:0 runs the cut clean through the front wall so its top edge just follows the slope — leaving the
+    // front wall full height there would stand a 2 mm blade 22 mm proud of the slope at the low end.
     card: { w: 88, h: 55, depth: 1.5, pad: 2.0, s0: 5, notchR: 9, notchX: 46, notchDepth: 3.0, x: 4 },   // w runs along the depth now, h up the slope
     reader: { w: 60, h: 40, pcb: 1.6, gap: 5.0, lip: 1.5, rail: 2.2, s0: 14, x: 18 },                    // centred under the card, 60 mm edge along the depth
-    pot: { x: 20, z: 30, d: 7.4, wall: 'front' },              // front wall, shaft pointing forward
-    deck: { w: 56, g: 16, wall: 2, zb: 3, y0: 103, lean: 0, x: 4, axis: 'x' },    // back-left slot beside the cube; cards stand portrait and poke out the top to be grabbed
+    pot: { y: 48, z: 26, d: 7.4, wall: 'right' },              // same face as the LED, shaft pointing out of it, centred on the card (which spans y 4-92)
+    deck: { w: 56, g: 16, wall: 2, zb: 32, y0: 103, lean: 0, x: 4, axis: 'x' },   // back-left slot beside the cube, with its own floor at 32 (project: DeckFloor sits at Z~32)
     jack: null,
     grille: { y: 50, z: 32.5, hole: 3, pitch: 4.5, R: 26, wall: 'back' },   // back wall, behind the cube's mesh-wrapped face
     rocker: null,
@@ -135,6 +137,9 @@ const VARIANTS = {
 };
 
 const BIG = 400;
+// shell/base interference budget: the snap nubs press into their windows on purpose (~45 mm3),
+// anything much past that is two parts trying to occupy the same space.
+const CLASH_MAX = 120;
 
 function build(P) {
   const { W, D, Hf, Hb, t } = P;
@@ -438,6 +443,10 @@ for (const [variant, V] of Object.entries(VARIANTS)) {
   const dir = `out/${variant}`;
   mkdirSync(dir, { recursive: true });
   report[variant] = {};
+  // the two printed parts must not occupy the same space, or the plate cannot snap in
+  const clash = shell.intersect(base).volume();
+  if (clash > CLASH_MAX) throw new Error(`${variant}: shell and base overlap by ${clash.toFixed(0)} mm3`);
+  report[variant].shellBaseClash_mm3 = +clash.toFixed(2);
   for (const [name, m] of Object.entries({ shell, base })) {
     if (m.status() !== 'NoError') throw new Error(`${variant}/${name}: ${m.status()}`);
     writeFileSync(`${dir}/${name}.stl`, stl(m, name));
