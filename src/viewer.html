@@ -265,7 +265,9 @@ async function loadVariant() { await Promise.all([loadParts(variantSel.value), l
 const pen = new THREE.Group();
 let penLabel;
 {
-  const barrelMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 0.85, thickness: 3, roughness: 0.15, ior: 1.45, envMapIntensity: 1 });
+  // a real Cristal barrel is clear, but at high transmission it renders as nothing at all and the bare
+  // ink tube reads as a stray stick floating next to the case — keep enough body for it to look like a pen
+  const barrelMat = new THREE.MeshPhysicalMaterial({ color: 0xf2f4f8, transmission: 0.35, thickness: 3, roughness: 0.25, ior: 1.45, envMapIntensity: 1 });
   const blue = new THREE.MeshPhysicalMaterial({ color: 0x1b4fd1, roughness: 0.3, clearcoat: 0.6 });
   const ink = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 118, 12), new THREE.MeshStandardMaterial({ color: 0x0e1a4a, roughness: 0.6 }));
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 120, 6), barrelMat);

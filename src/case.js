@@ -111,8 +111,8 @@ const VARIANTS = {
     label: 'ESP32 decodes MP3 (SD module) → Rockbox Cube speaker, fully internal, no screws',
     // 88 wide (the 82 mm breadboard + walls), 162 deep, flat roof at 66 (the 59 mm cube + floor + wall).
     // Hf is the slope's LOW edge, where it meets the right wall; it climbs 20° across the width to the roof.
-    W: 88, D: 162, Hf: 44.2, Hb: 66,
-    notch: { axis: 'x', xBot: 88, run: 60, y0: 0, y1: 98 },   // channel down the length; slope falls to the right wall.
+    W: 88, D: 162, Hf: 41.16, Hb: 66,
+    notch: { axis: 'x', xBot: 88, run: 60, top: 63, y0: 0, y1: 98 },   // channel down the length; slope falls to the right wall.
     // y0:0 runs the cut clean through the front wall so its top edge just follows the slope — leaving the
     // front wall full height there would stand a 2 mm blade 22 mm proud of the slope at the low end.
     card: { w: 88, h: 55, depth: 1.5, pad: 2.0, s0: 5, notchR: 9, notchX: 46, notchDepth: 3.0, x: 4 },   // w runs along the depth now, h up the slope
@@ -120,7 +120,9 @@ const VARIANTS = {
     pot: { y: 48, z: 26, d: 7.4, wall: 'right' },              // same face as the LED, shaft pointing out of it, centred on the card (which spans y 4-92)
     deck: { w: 56, g: 16, wall: 2, zb: 32, y0: 103, lean: 0, x: 4, axis: 'x' },   // back-left slot beside the cube, with its own floor at 32 (project: DeckFloor sits at Z~32)
     jack: null,
-    grille: { y: 50, z: 32.5, hole: 3, pitch: 4.5, R: 26, wall: 'back' },   // back wall, behind the cube's mesh-wrapped face
+    // the speaker is mesh on every face, so vent every outside face that bounds it rather than cutting
+    // one round patch. Not the left wall — the deck slot sits between it and the speaker.
+    grille: { hole: 3, pitch: 4.5, R: 26, wrap: ['right', 'back'] },
     rocker: null,
     btn: { x: 13, y: 14, d: 6, wall: 'top' },                  // through the roof, front-left (project: X 4-6, Y 4-6 — moved inboard off the corner radius)
     sd: true,
@@ -156,7 +158,11 @@ function build(P) {
   // axis:'x' — the card then lies lengthwise down the case and the slope falls away sideways toward
   // the xBot wall, so the channel's end caps (not its sides) are the visible triangular cheeks.
   const rampRun = sideways ? P.notch.run : (flatRoof ? P.notch.y1 : D);
-  const rampA = Math.atan2(Hb - Hf, rampRun);
+  // notch.top: the height the ramp's high edge reaches. Keep it BELOW the roof — letting the ramp rise to
+  // exactly Hb makes the two surfaces meet at a zero-thickness feather edge, which shows up as a stray
+  // spike in the mesh and cannot be printed. Below the roof, the channel gets a clean vertical step.
+  const rampTop = (sideways && P.notch.top) || Hb;
+  const rampA = Math.atan2(rampTop - Hf, rampRun);
   const rampADeg = rampA * 180 / Math.PI;
 
   // ───────────────────────── helpers ─────────────────────────
@@ -218,7 +224,12 @@ function build(P) {
   {
     const { w, h, depth, pad, s0, notchR, notchX, notchDepth, x: cx = (W - w) / 2 } = P.card;   // x: override to offset sideways
     const rampTz = t / Math.cos(rampA);
-    const padBlock = box(cx - 4, s0 - 1, -(rampTz + pad), cx + w + 4, s0 + h + 4, 0);
+    // keep the pad clear of the top of the ramp. Any of it that runs past the ramp's own length lands
+    // beyond the notch cut, which then cannot trim it — it survives as a hairline fin standing from the
+    // ramp's top edge up to the roof, the full length of the channel.
+    const rampLen = rampRun / Math.cos(rampA);
+    const padTop = Math.min(s0 + h + 4, rampLen - 1.5);
+    const padBlock = box(cx - 4, s0 - 1, -(rampTz + pad), cx + w + 4, padTop, 0);
     shell = shell.add(rampOnSlope(padBlock).intersect(outerWedge));
     const pocket = box(cx, s0, -depth, cx + w, s0 + h, 50);
     const notch = Manifold.cylinder(50 + notchDepth, notchR, notchR, 48).translate([notchX, s0, -notchDepth]);   // notchX stays absolute world-X
@@ -266,12 +277,30 @@ function build(P) {
       : box(-1, usb.y - usb.w / 2, usb.z - usb.h / 2, t + 1, usb.y + usb.w / 2, usb.z + usb.h / 2));
     if (jack) shell = shell.subtract(holeX(-1, jack.y, jack.z, jack.d, t + 2));
     if (grille) {
-      const { y: gy, z: gz, hole, pitch, R, wall = 'left' } = grille;
+      const { y: gy, z: gz, hole, pitch, R, wall = 'left', wrap } = grille;
       const holes = [];
-      const n = Math.ceil(R / pitch);
-      for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
-        const a = gy + (i + (j & 1) * 0.5) * pitch, b = gz + j * pitch * 0.866;
-        if (Math.hypot(a - gy, b - gz) <= R) holes.push(wall === 'back' ? holeY(a, D - t - 1, b, hole, t + 2) : holeX(-1, a, b, hole, t + 2));
+      if (wrap && P.cube) {
+        // the same round patch as a single-wall grille, repeated on each wall the speaker sits against
+        // and centred on the speaker's silhouette there. Walls only — never the roof.
+        const c = P.cube, n = Math.ceil(R / pitch);
+        const radial = (cu, cv, mk) => {
+          for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
+            const a = cu + (i + (j & 1) * 0.5) * pitch, b = cv + j * pitch * 0.866;
+            if (Math.hypot(a - cu, b - cv) <= R) mk(a, b);
+          }
+        };
+        const faces = {
+          back:  () => radial(c.x + c.w / 2, c.z + c.h / 2, (a, b) => holes.push(holeY(a, D - t - 1, b, hole, t + 2))),
+          right: () => radial(c.y + c.d / 2, c.z + c.h / 2, (a, b) => holes.push(holeX(W - t - 1, a, b, hole, t + 2))),
+          left:  () => radial(c.y + c.d / 2, c.z + c.h / 2, (a, b) => holes.push(holeX(-1, a, b, hole, t + 2))),
+        };
+        for (const f of wrap) faces[f]();
+      } else {
+        const n = Math.ceil(R / pitch);
+        for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
+          const a = gy + (i + (j & 1) * 0.5) * pitch, b = gz + j * pitch * 0.866;
+          if (Math.hypot(a - gy, b - gz) <= R) holes.push(wall === 'back' ? holeY(a, D - t - 1, b, hole, t + 2) : holeX(-1, a, b, hole, t + 2));
+        }
       }
       shell = shell.subtract(Manifold.union(holes));
     }
@@ -284,9 +313,12 @@ function build(P) {
   if (P.cube) {
     const { x, y, z, w, d, h } = P.cube;
     const wallT = 1.2;
+    // the side walls run back to the case's own back wall, so the pocket is part of the shell rather
+    // than three plates floating in mid-air — it has no floor of its own (the base plate is the floor),
+    // so without that it is a separate, unprintable body.
     const pocket = Manifold.union([
-      box(x - wallT, y, z, x, y + d, z + h),             // left wall
-      box(x + w, y, z, x + w + wallT, y + d, z + h),     // right wall
+      box(x - wallT, y, z, x, D - t, z + h),             // left wall
+      box(x + w, y, z, x + w + wallT, D - t, z + h),     // right wall
       box(x - wallT, y - wallT, z, x + w + wallT, y, z + h),   // front wall (closes the open side)
     ]).intersect(outerWedge);
     shell = shell.add(pocket);
@@ -298,7 +330,7 @@ function build(P) {
   if (P.notch) {
     const { x0, x1, y0, y1, xBot, run } = P.notch;
     const notchCut = (sideways
-      ? xzPrism([[xBot - run, Hb], [xBot, Hf], [xBot + 100, Hf], [xBot + 100, BIG], [xBot - run, BIG]], y0, y1)
+      ? xzPrism([[xBot - run, rampTop], [xBot, Hf], [xBot + 100, Hf], [xBot + 100, BIG], [xBot - run, BIG]], y0, y1)
       : yzPrism([[0, Hf], [y1, Hb], [y1, BIG], [0, BIG]], x0, x1)).intersect(outerWedge);
     shell = shell.subtract(notchCut);
     innerWedge = innerWedge.subtract(notchCut);
@@ -444,6 +476,12 @@ for (const [variant, V] of Object.entries(VARIANTS)) {
   const dir = `out/${variant}`;
   mkdirSync(dir, { recursive: true });
   report[variant] = {};
+  // each printed part must be ONE body — a stray floating piece cannot be printed and shows up in the
+  // viewer as a thin stick hanging in the air
+  for (const [name, m] of Object.entries({ shell, base })) {
+    const pieces = m.decompose().length;
+    if (pieces !== 1) throw new Error(`${variant}/${name}: ${pieces} disconnected pieces`);
+  }
   // the two printed parts must not occupy the same space, or the plate cannot snap in
   const clash = shell.intersect(base).volume();
   if (clash > CLASH_MAX) throw new Error(`${variant}: shell and base overlap by ${clash.toFixed(0)} mm3`);
