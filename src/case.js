@@ -109,6 +109,7 @@ const VARIANTS = {
   // a 59 mm cube needs a flat ceiling, not a tapered one.
   dac_cube: {
     label: 'ESP32 decodes MP3 (SD module) → Rockbox Cube speaker, fully internal, no screws',
+    r: 5,   // not the shared 6: at 6 the notch cut grazes this corner's tessellation and manifold leaves a zero-volume flap standing up the wall
     // 88 wide (the 82 mm breadboard + walls), 162 deep, flat roof at 66 (the 59 mm cube + floor + wall).
     // Hf is the slope's LOW edge, where it meets the right wall; it climbs 20° across the width to the roof.
     W: 88, D: 162, Hf: 41.16, Hb: 66,
