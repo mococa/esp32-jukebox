@@ -16,7 +16,7 @@ Two printed parts, **no screws, no magnets, no heat-set inserts**:
 | Part | What | Mass | Print |
 | --- | --- | --- | --- |
 | `shell` | 110 × 110 mm footprint, 35 mm at the front rising to 70 mm (17.7° slope); walls, card pocket, card deck, reader rails, base-plate catch | 106 g | lying on its **back wall**, no supports |
-| `base` | 108 × 88 × 2 mm plate, 4 ramped nubs snap into windows in the side walls, L-ribs locate the breadboard | 28 g | flat |
+| `base` | 108 × 88 × 2 mm plate, ramped nubs snap into windows in the side walls (4; 6 on `dac_cube`, which is deeper), L-ribs locate the breadboard | 28 g | flat |
 
 Interior, front to back:
 

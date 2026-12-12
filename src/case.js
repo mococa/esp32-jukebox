@@ -127,7 +127,7 @@ const VARIANTS = {
     rocker: null,
     btn: { x: 13, y: 14, d: 6, wall: 'top' },                  // through the roof, front-left (project: X 4-6, Y 4-6 — moved inboard off the corner radius)
     sd: true,
-    base: { clear: 0.2, inset: 1.0, nub: 0.8, nubLen: 10, nubY: [25, 85], ribY: [[12, 20], [26, 34]] },   // stops moved ahead of the full-width breadboard
+    base: { clear: 0.2, inset: 1.0, nub: 0.8, nubLen: 10, nubY: [25, 85, 140], ribY: [[12, 20], [26, 34]] },   // three snaps, not two: at 162 mm deep the stock pair leaves the back 75 mm unheld
     usb: { y: 67.5, z: 18, w: 13, h: 8 },                      // left wall, on the ESP32's own short end (project: 'Wall With Usb for Esp' is the X=0 wall)
     led: { y: 11, z: 11, d: 5.1, wall: 'right' },              // right wall, front, low (project: Y 10-12, Z 10-12)
     breadboard: { x: 3, y: 40, w: 82, d: 55, h: 10 },          // mid-depth, not at the front (project: Y 43-96)
@@ -140,9 +140,9 @@ const VARIANTS = {
 };
 
 const BIG = 400;
-// shell/base interference budget: the snap nubs press into their windows on purpose (~45 mm3),
-// anything much past that is two parts trying to occupy the same space.
-const CLASH_MAX = 120;
+// shell/base interference budget. With the nubs seating in their windows this is ~1 mm3 of touching
+// faces; a real collision, or nubs missing their windows again, runs to tens of mm3.
+const CLASH_MAX = 10;
 
 function build(P) {
   const { W, D, Hf, Hb, t } = P;
@@ -346,11 +346,15 @@ function build(P) {
     const nubs = [];
     for (const y of nubY) {
       // ramped nubs: full height at the wall, chamfered so the plate pushes in and the wall springs back
-      const prof = [[0, 0], [nub + clear, 0.5], [nub + clear, t - 0.3], [0, t - 0.3]];
+      // 1.0 mm of chamfer = a 45 deg lead-in. At 0.5 it was 63 deg, which jams rather than cams:
+      // the wall has to be pushed its whole 0.8 mm of engagement in half a millimetre of travel.
+      const prof = [[0, 0], [nub + clear, 1.0], [nub + clear, t - 0.3], [0, t - 0.3]];
+      // rotate([90,0,0]) lays the extrusion along −y; the extra 180° turn on the left flips it to +y, so
+      // the two sides need opposite offsets to land centred on y — and so on the window cut at the same y.
       const left = Manifold.extrude(new CrossSection([prof]), nubLen).rotate([90, 0, 0]).rotate([0, 0, 180])
-        .translate([t + clear, y + nubLen / 2, inset]);
+        .translate([t + clear, y - nubLen / 2, inset]);
       const right = Manifold.extrude(new CrossSection([prof]), nubLen).rotate([90, 0, 0])
-        .translate([W - t - clear, y - nubLen / 2, inset]);
+        .translate([W - t - clear, y + nubLen / 2, inset]);
       nubs.push(left, right);
     }
     base = base.add(Manifold.union(nubs));
@@ -358,13 +362,17 @@ function build(P) {
     // run past the board's back edge (just enough to locate it) rather than the full plate depth, so they
     // don't reach into whatever sits behind the breadboard (e.g. dac_cube's speaker).
     const bb = P.breadboard, z0 = inset + t, yb = bb.y + bb.d;
-    const yMax = Math.min(D - t - clear - 0.2, yb + 20, (P.cube?.y ?? Infinity) - 1);
-    // only the side ribs where the board's back edge is already hard against whatever follows it
+    // the ribs stand on the plate, so they must stay within the plate's own outline — past it they run
+    // into the walls, and past the speaker's pocket wall they run into that
+    const xLo = t + clear, xHi = W - t - clear;
+    const cl = (v) => Math.min(Math.max(v, xLo), xHi);
+    const yMax = Math.min(D - t - clear - 0.2, yb + 20,
+      P.cube ? P.cube.y - 1.2 - 0.4 : Infinity);
     base = base.add(Manifold.union([
-      ...(yMax > yb + 1.4 ? [box(bb.x - 1.6, yb + 0.4, z0, bb.x + 10, yMax, z0 + 1),
-                             box(bb.x + bb.w - 10, yb + 0.4, z0, bb.x + bb.w + 1.6, yMax, z0 + 1)] : []),
-      box(bb.x - 1.6, yb - 10, z0, bb.x - 0.4, Math.max(yMax, yb), z0 + 1),
-      box(bb.x + bb.w + 0.4, yb - 10, z0, bb.x + bb.w + 1.6, Math.max(yMax, yb), z0 + 1),
+      ...(yMax > yb + 1.4 ? [box(cl(bb.x - 1.6), yb + 0.4, z0, cl(bb.x + 10), yMax, z0 + 1),
+                             box(cl(bb.x + bb.w - 10), yb + 0.4, z0, cl(bb.x + bb.w + 1.6), yMax, z0 + 1)] : []),
+      box(cl(bb.x - 1.6), yb - 10, z0, cl(bb.x - 0.4), Math.max(yMax, yb), z0 + 1),
+      box(cl(bb.x + bb.w + 0.4), yb - 10, z0, cl(bb.x + bb.w + 1.6), Math.max(yMax, yb), z0 + 1),
     ]));
   }
 
