@@ -191,7 +191,7 @@ function applyFinish() {
 }
 
 // ── STL parts (per audio variant) ─────────────────────────────────
-const VARIANTS = (() => { try { return JSON.parse('__VARIANTS__'); } catch { return { microbit: 'micro:bit speaker module', m5player: 'M5 Audio Player Unit' }; } })();
+const VARIANTS = (() => { try { return JSON.parse('__VARIANTS__'); } catch { return { microbit: 'micro:bit speaker module' }; } })();
 const loader = new STLLoader();
 const meshes = {};
 const printAxis = { shell: 'y', base: 'z' };   // shell prints on its back wall, base flat

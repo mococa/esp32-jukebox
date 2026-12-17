@@ -1,10 +1,10 @@
-// Host stand-in for the Arduino-ESP32 core: just enough of it for firmware/*/src/main.cpp to compile and run
+// Host stand-in for the Arduino-ESP32 core: just enough of it for firmware/dac/src/main.cpp to compile and run
 // unmodified on a PC. Everything the tests need to steer or observe lives in `namespace fake`.
 //
 //   fake::now            the clock. millis() reads it, delay() advances it, tests advance it by calling loop().
 //   fake::pin[n]         GPIO: what the firmware drove (.out/.mode) and what the world drives in (.forced).
 //   fake::adcMv[n]       what an analog pin reads, in millivolts.
-//   Serial / Serial2     console and the N9301 UART: .out / .writes (firmware → world), .in (world → firmware).
+//   Serial               console: .out (firmware → world), .in (world → firmware).
 //   fake::events         ordered log of side effects whose relative order matters (SPI init, HTTP GET, audio stop…).
 #pragma once
 
@@ -75,7 +75,6 @@ inline int digitalRead(uint8_t p) {
 inline void analogReadResolution(int) {}
 inline void analogSetPinAttenuation(uint8_t p, adc_attenuation_t a) { fake::adcAttenuation[p] = a; }
 inline uint32_t analogReadMilliVolts(uint8_t p) { return fake::adcMv[p]; }
-inline int analogRead(uint8_t p) { return (int)(fake::adcMv[p] * 4095UL / 3300UL); }
 
 // ---------------------------------------------------------------- String
 class String {
@@ -131,28 +130,13 @@ public:
     }
 };
 
-// ---------------------------------------------------------------- UARTs
+// ---------------------------------------------------------------- console
 class HardwareSerial {
 public:
-    struct Write { uint32_t at; std::vector<uint8_t> bytes; };
-
-    std::string out;                  // everything the firmware wrote, as text
-    std::vector<Write> writes;        // ... and as individual write() calls, timestamped
+    std::string out;                  // everything the firmware printed
     std::deque<uint8_t> in;           // bytes waiting to be read by the firmware
 
-    int beginCalls = 0;
-    unsigned long baud = 0;
-    uint32_t config = 0;
-    int rxPin = -1, txPin = -1;
-
-    void begin(unsigned long b, uint32_t cfg = SERIAL_8N1, int8_t rx = -1, int8_t tx = -1) {
-        beginCalls++; baud = b; config = cfg; rxPin = rx; txPin = tx;
-    }
-    size_t write(const uint8_t* buf, size_t n) {
-        writes.push_back({fake::now, std::vector<uint8_t>(buf, buf + n)});
-        out.append((const char*)buf, n);
-        return n;
-    }
+    void begin(unsigned long) {}
     int available() { return (int)in.size(); }
     int read() {
         if (in.empty()) return -1;
@@ -181,4 +165,3 @@ public:
 };
 
 inline HardwareSerial Serial;
-inline HardwareSerial Serial2;

@@ -179,23 +179,6 @@ const builders = {
     g.add(header(6, 'y', 1, d / 2 - 6 * 1.27, zb + 1.6, +1, true));
     return g;
   },
-  m5unit({ w, d, h }) {
-    // white plastic Grove unit; 3.5 mm socket at x = 0 end, Grove port at x = w end, microSD slot on the +y side
-    const g = new THREE.Group();
-    const top = new THREE.MeshStandardMaterial({ roughness: 0.5, map: canvasTex('m5', [480, 240], (g2, W, H) => {
-      g2.fillStyle = '#f6f6f6'; g2.fillRect(0, 0, W, H);
-      g2.fillStyle = '#222'; g2.font = 'bold 40px system-ui'; g2.textAlign = 'center'; g2.fillText('AudioPlayer', W / 2, 100);
-      g2.font = '26px system-ui'; g2.fillStyle = '#555'; g2.fillText('M5STACK · N9301', W / 2, 150);
-    }) });
-    const side = M.white();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, d, h), [side, side, side, side, top, side]);
-    body.castShadow = body.receiveShadow = true; at(body, w / 2, d / 2, h / 2); g.add(body);
-    const jack = alongX(cyl(3, 2.5, M.black())); at(jack, 1.25 - 1.3, d / 2, 4); g.add(jack);   // socket face flush with x = 0
-    const grove = box(2.5, 10, 6, M.white()); at(grove, w - 1.2, d / 2, 4); g.add(grove);
-    for (let i = 0; i < 4; i++) { const p = box(1.2, 1, 3, M.gold()); at(p, w - 0.8, d / 2 - 3 + i * 2, 4); g.add(p); }
-    const sd = box(12, 1, 2.5, M.metal(0x999999)); at(sd, w / 2, d + 0.4, 3); g.add(sd);
-    return g;
-  },
   speakerModule({ w, d, h }) {
     // standing against the left wall: PCB in the yz plane at the +x side, speaker cone facing -x (the grille)
     const g = new THREE.Group();
@@ -211,21 +194,6 @@ const builders = {
     alongX(spk); at(spk, w - 1.6 - 4, 16, 19); spk.castShadow = true; g.add(spk);   // +y cap (index 1) faces -x after rotation: cone toward the grille
     const jack = alongX(cyl(3.2, 9, M.black())); at(jack, w - 1.6 - 4.5, 38, 9); g.add(jack);
     const amp = box(1.2, 5, 5, M.black()); at(amp, w - 1.6 - 0.6, 36, 26); g.add(amp);
-    return g;
-  },
-  usbSpeaker({ w, d, h }) {
-    // small black stereo box standing against the left wall, drivers facing -x (the grille), USB + P2 leads out the back
-    const g = new THREE.Group();
-    const grilleTex = new THREE.MeshStandardMaterial({ roughness: 0.7, map: canvasTex('spkgrille', [256, 256], (g2, W, H) => {
-      g2.fillStyle = '#222'; g2.fillRect(0, 0, W, H); g2.fillStyle = '#060606';
-      for (let y = 10; y < H; y += 14) for (let x = 10 + (y / 14 % 2) * 7; x < W; x += 14) { g2.beginPath(); g2.arc(x, y, 4, 0, 7); g2.fill(); }
-    }) });
-    const side = M.plastic(0x1c1c1c, { roughness: 0.5 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w, d, h), [side, grilleTex, side, side, side, side]);   // -x face gets the grille
-    body.castShadow = body.receiveShadow = true; at(body, w / 2, d / 2, h / 2); g.add(body);
-    for (const y of [d * 0.27, d * 0.73]) { const ring = alongX(cyl(h * 0.36, 0.6, M.plastic(0x444444), 48)); at(ring, 0.3, y, h / 2); g.add(ring); }
-    const usb = alongX(cyl(1.6, 10, M.plastic(0x333333))); at(usb, w + 5, d * 0.3, 4); g.add(usb);
-    const p2 = alongX(cyl(1.2, 10, M.plastic(0x333333))); at(p2, w + 5, d * 0.7, 4); g.add(p2);
     return g;
   },
   jack({ w, d, h }) {

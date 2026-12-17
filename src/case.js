@@ -31,29 +31,6 @@ const BASE = {
 
 // audio variants: what sits on the left wall and whether the SD module exists
 const VARIANTS = {
-  // M5 Audio Player Unit (decoder + microSD + 3.5 mm out) feeding the micro:bit speaker module (amp + speaker + switched
-  // headphone jack). No SD module on the ESP32, no SPI sharing, no MP3 decoding. Unit lies on the base, right-front.
-  m5_microbit: {
-    label: 'M5 player (decoder + SD) + micro:bit module (amp + speaker + P2 jack)',
-    jack: { y: 44, z: 12, d: 7 },                          // speaker module's 3.5 mm socket through the wall — measure!
-    grille: { y: 22, z: 22, hole: 3, pitch: 4.5, R: 13 },
-    ghosts: (P, t) => [
-      { kind: 'm5unit', name: 'M5 Audio Player Unit 48×24×8 (base, right-front)', color: 0xab47bc, box: [58, 24, P.base.inset + t, 48, 24, 8] },
-      { kind: 'speakerModule', fit: 'through', name: 'speaker module + P2 jack (left wall, measure!)', color: 0x66bb6a, box: [t, 6, P.base.inset + t, 12, 44, 30] },
-    ],
-  },
-  // M5 player + second-hand USB-powered mini speaker with a P2 input, plus a switched P2 panel socket for headphones.
-  // Speaker placeholder 28 × 44 × 30 standing behind the grille — measure the real one.
-  m5_usbspk: {
-    label: 'M5 player (decoder + SD) + USB mini speaker (P2 in) + switched P2 socket',
-    jack: { y: 9, z: 14, d: 6.5 },                         // panel socket (PJ-392 type, M6 thread) through the left wall, front
-    grille: { y: 32, z: 22, hole: 3, pitch: 4.5, R: 15 },
-    ghosts: (P, t) => [
-      { kind: 'm5unit', name: 'M5 Audio Player Unit 48×24×8 (base, right-front)', color: 0xab47bc, box: [58, 24, P.base.inset + t, 48, 24, 8] },
-      { kind: 'usbSpeaker', fit: 'through', name: 'USB mini speaker, P2 in (left wall, measure!)', color: 0x66bb6a, box: [t, 14, P.base.inset + t, 28, 36, 30] },
-      { kind: 'jack', fit: 'through', name: 'P2 panel socket, switched (left wall)', color: 0xf48fb1, box: [-3, 9 - 4, 14 - 4, 3 + t + 14, 8, 8] },
-    ],
-  },
   // micro:bit 3 W speaker module (PR2028) alone: ESP32 DAC → module IN; ESP32 decodes MP3 from its own SD module
   microbit: {
     label: 'ESP32 decodes MP3 (SD module) + micro:bit module (amp + speaker + P2 jack)',
@@ -66,19 +43,7 @@ const VARIANTS = {
       { kind: 'speakerModule', fit: 'through', name: 'speaker module + P2 jack (left wall, measure!)', color: 0x66bb6a, box: [t, 6, P.base.inset + t, 12, 44, 30] },
     ],
   },
-  // M5Stack Audio Player Unit U197 (N9301, 48 × 24 × 8): own microSD, UART control, 3.5 mm out → external (Bluetooth) speaker.
-  // No SD module, no SPI sharing, no MP3 decoding on the ESP32. Unit lies on the base with its jack end at the left wall.
-  m5player: {
-    label: 'M5 player (decoder + SD) → P2 → external powered speaker',
-    jack: { y: 36, z: 7, d: 7 },                           // unit's own 3.5 mm jack, centred on its 24×8 end face (M5 U197 drawing)
-    grille: null,
-    rocker: null,                                          // no off switch: the setup button alone does pause/restart/Wi-Fi setup
-    sd: false,
-    ghosts: (P, t) => [
-      { kind: 'm5unit', fit: 'through', name: 'M5 Audio Player Unit 48×24×8 (base, jack → left wall)', color: 0x66bb6a, box: [t, 24, P.base.inset + t, 48, 24, 8] },
-    ],
-  },
-  // ESP32 decodes MP3 itself (own SD module, no N9301) → internal DAC (GPIO25, mono) → mono jack →
+  // ESP32 decodes MP3 itself (own SD module) → internal DAC (GPIO25, mono) → mono jack →
   // external AUX-equipped powered speaker. No rocker: the setup button alone does pause/restart/Wi-Fi
   // setup, on GPIO26 since GPIO25 is taken by the DAC.
   dacplayer: {
@@ -93,7 +58,7 @@ const VARIANTS = {
       { kind: 'jack', fit: 'through', name: 'mono jack, panel mount (left wall, measure!)', color: 0xf48fb1, box: [-3, 9 - 4, 14 - 4, 3 + t + 14, 8, 8] },
     ],
   },
-  // ESP32 decodes MP3 itself (own SD module, no N9301) → internal DAC (GPIO25, mono) → a Rockbox Cube
+  // ESP32 decodes MP3 itself (own SD module) → internal DAC (GPIO25, mono) → a Rockbox Cube
   // (59×59×59 mm) mounted fully inside, fed by a short internal AUX lead and an internal USB-5V tap off
   // the jukebox's own rail — no external jack, no external USB, nothing pokes through the wall at all.
   // Shape and footprint come from the user's own CAD draft: the exported STL of its base plate is a

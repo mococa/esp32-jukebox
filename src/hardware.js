@@ -8,12 +8,10 @@ export const ESP_PINS = {
   LED_R: 32, LED_G: 33, LED_B: 4,                                      // via 220 Ω, common cathode
   ROCKER: 26,                                                          // to GND, INPUT_PULLUP
 };
-const M5_PINS = { PLAYER_RX: 27, PLAYER_TX: 14, SETUP_BUTTON: 25 };                     // UART2 ↔ N9301 (9600 8N1); setup button to GND, INPUT_PULLUP
 const DAC_PINS = { SD_SCK: 14, SD_MOSI: 13, SD_MISO: 35, SD_CS: 15, DAC_OUT: 25, SETUP_BUTTON: 26 };   // HSPI for the SD module, DAC1 → amp IN; GPIO25 is taken by the DAC, so the setup button moves to the rocker's old pin
 
-// Firmware images: `m5` drives the N9301 player over UART; `dac` decodes MP3 on the ESP32 (needs the SD module)
+// Firmware image: `dac` decodes MP3 on the ESP32 (needs the SD module)
 export const FIRMWARES = {
-  m5: { label: 'ESP32 + N9301 player (UART)', pins: { ...ESP_PINS, ...M5_PINS } },
   dac: { label: 'ESP32 decodes MP3 → internal DAC', pins: { ...ESP_PINS, ...DAC_PINS } },
 };
 
@@ -39,20 +37,14 @@ const led = { id: 'led', kind: 'led', label: 'RGB LED 5 mm (common cathode)', re
   pins: [{ name: 'R', side: 't' }, { name: 'COM', side: 't' }, { name: 'G', side: 't' }, { name: 'B', side: 't' }] };
 const resistors = ['R', 'G', 'B'].map((c, i) => ({ id: `r${i + 1}`, kind: 'resistor', label: `220 Ω (LED ${c})`, short: '220 Ω', ref: 'not in cart', price: 0.05, wokwi: 'wokwi-resistor', attrs: { value: '220' },
   pins: [{ name: '1', side: 'l' }, { name: '2', side: 'r' }] }));
-const rocker = { id: 'sw', kind: 'rocker', label: 'Rocker SPST 20 mm (Wi-Fi setup on dac firmware; unused on m5 firmware)', ref: 'CPM-0055', price: 0.8, wokwi: 'wokwi-slide-switch',
+const rocker = { id: 'sw', kind: 'rocker', label: 'Rocker SPST 20 mm (Wi-Fi setup trigger, GPIO 26)', ref: 'CPM-0055', price: 0.8, wokwi: 'wokwi-slide-switch',
   pins: [{ name: '1', side: 't' }, { name: '2', side: 't', wokwi: '2' }] };
-const btn = { id: 'btn', kind: 'button', label: 'Tactile push button (pause/restart/Wi-Fi setup, GPIO 25)', short: 'Setup button', ref: 'not in cart', price: 0, wokwi: 'wokwi-pushbutton',
+const btn = { id: 'btn', kind: 'button', label: 'Tactile push button (pause/restart/Wi-Fi setup, GPIO 26)', short: 'Setup button', ref: 'not in cart', price: 0, wokwi: 'wokwi-pushbutton',
   pins: [{ name: '1', side: 't', wokwi: '1.l' }, { name: '2', side: 't', wokwi: '2.l' }] };
-const m5 = { id: 'player', kind: 'm5unit', label: 'M5Stack Unit AudioPlayer (N9301)', ref: 'PR2131', price: 3.95, wokwi: 'chip-audioplayer',
-  pins: [{ name: 'GND', side: 'l' }, { name: '5V', side: 'l' }, { name: 'TX', side: 'l' }, { name: 'RX', side: 'l' }, { name: 'OUT', side: 'r', note: '3.5 mm' }] };
 const spk = { id: 'spk', kind: 'speakerModule', label: 'micro:bit 3 W speaker module (amp + P2 jack)', ref: 'PR2028', price: 9.95, wokwi: 'chip-microbit-speaker',
   pins: [{ name: 'IN', side: 'l' }, { name: 'VCC', side: 'l' }, { name: 'GND', side: 'l' }] };
 const sd = { id: 'sd', kind: 'sdModule', label: 'microSD SPI module (5 V, LVC125 buffer)', ref: 'PR2025', price: 1.45, wokwi: 'wokwi-microsd-card',
   pins: [{ name: 'VCC', side: 'l' }, { name: 'GND', side: 'l' }, { name: 'SCK', side: 'l' }, { name: 'MOSI', side: 'l' }, { name: 'MISO', side: 'l' }, { name: 'CS', side: 'l' }] };
-const usbspk = { id: 'usbspk', kind: 'usbSpeaker', label: 'USB-powered mini speaker, P2 in (second-hand)', short: 'USB mini speaker', ref: 'Wallapop', price: 3.0, wokwi: 'chip-microbit-speaker',
-  pins: [{ name: 'IN', side: 'l', note: '3.5 mm' }, { name: '5V', side: 'l', note: 'USB red' }, { name: 'GND', side: 'l', note: 'USB black' }] };
-const pjack = { id: 'pjack', kind: 'jack', label: 'P2 panel socket, switched (headphones mute the speaker)', short: 'P2 socket (switched)', ref: 'PJ-392 type', price: 0.5,
-  pins: [{ name: 'IN', side: 'l' }, { name: 'NC', side: 'r', note: 'to speaker' }] };
 const monoJack = { id: 'monojack', kind: 'jack', label: '3.5 mm mono jack, panel mount (ESP32 DAC → external speaker)', short: 'Mono P2 socket', ref: 'CON297', price: 1.0,
   pins: [{ name: 'TIP', side: 'l' }, { name: 'SLEEVE', side: 'l' }] };
 const cube = { id: 'cube', kind: 'cubeSpeaker', label: "Rockbox Cube 59×59×59 mm speaker (AUX + Micro-USB, mounted inside)", short: 'Rockbox Cube', ref: 'second-hand', price: 8.0,
@@ -85,46 +77,13 @@ const ui = [
   { name: 'LED_B', color: '#3949ab', kind: 'gpio', pins: ['esp:4', 'r3:1'] }, { name: 'LED_B2', color: '#3949ab', kind: 'gpio', pins: ['r3:2', 'led:B'] },
   { name: 'ROCKER', color: '#ff8f00', kind: 'gpio', pins: ['esp:26', 'sw:1'] },
 ];
-// m5player has no rocker: the setup button alone does pause/restart/Wi-Fi-setup (see firmware/m5). Strips
-// the ROCKER net and the 'sw:2' GND leg out of a net list without disturbing the other variants that share it.
+// dacplayer and dac_cube have no rocker: the setup button alone does pause/restart/Wi-Fi-setup (see firmware/dac). Strips
+// the ROCKER net and the 'sw:2' GND leg out of a net list without disturbing the variants that share it.
 const withoutRocker = (nets) => nets
   .map((n) => ({ ...n, pins: n.pins.filter((p) => p !== 'sw:1' && p !== 'sw:2') }))
   .filter((n) => n.pins.length >= 2);
-const m5nets = [
-  { name: '5V', color: '#c62828', kind: 'power', pins: ['esp:5V', 'player:5V'] },
-  { name: 'GND_player', color: '#212121', kind: 'power', pins: ['esp:GND2', 'player:GND'] },
-  { name: 'UART_RX', color: '#6d4c41', kind: 'uart', pins: ['esp:27', 'player:TX'] },
-  { name: 'UART_TX', color: '#a1887f', kind: 'uart', pins: ['esp:14', 'player:RX'] },
-  { name: 'SETUP', color: '#00897b', kind: 'gpio', pins: ['esp:25', 'btn:1'] },
-  { name: 'GND_btn', color: '#212121', kind: 'power', pins: ['esp:GND3', 'btn:2'] },
-];
 
 export const HARDWARE = {
-  m5_microbit: {
-    firmware: 'm5',
-    parts: [esp32, rc522, m5, spk, pot, led, ...resistors, rocker, btn, ...common],
-    nets: [...power, ...spi, ...ui, ...m5nets,
-      { name: '5V_spk', color: '#c62828', kind: 'power', pins: ['esp:5V', 'spk:VCC'] },
-      { name: 'GND_spk', color: '#212121', kind: 'power', pins: ['esp:GND2', 'spk:GND'] },
-      { name: 'AUDIO', color: '#d81b60', kind: 'audio', pins: ['player:OUT', 'spk:IN'], note: '3.5 mm male–male cable' },
-    ],
-  },
-  m5_usbspk: {
-    firmware: 'm5',
-    parts: [esp32, rc522, m5, usbspk, pjack, pot, led, ...resistors, rocker, btn, ...common],
-    nets: [...power, ...spi, ...ui, ...m5nets,
-      { name: '5V_spk', color: '#c62828', kind: 'power', pins: ['esp:5V', 'usbspk:5V'], note: 'cut the speaker\'s USB plug: red' },
-      { name: 'GND_spk', color: '#212121', kind: 'power', pins: ['esp:GND2', 'usbspk:GND'], note: 'USB black' },
-      { name: 'AUDIO', color: '#d81b60', kind: 'audio', pins: ['player:OUT', 'pjack:IN'], note: '3.5 mm cable' },
-      { name: 'AUDIO_SPK', color: '#ad1457', kind: 'audio', pins: ['pjack:NC', 'usbspk:IN'], note: 'socket\'s normally-closed contacts → speaker plug' },
-    ],
-  },
-  m5player: {
-    firmware: 'm5',
-    parts: [esp32, rc522, m5, pot, led, ...resistors, btn, ...common],   // no rocker: setup button only
-    nets: withoutRocker([...power, ...spi, ...ui, ...m5nets]),
-    external: 'powered speaker / headphones on the unit\'s 3.5 mm jack',
-  },
   microbit: {
     firmware: 'dac',
     parts: [esp32, rc522, sd, spk, pot, led, ...resistors, rocker, ...common],
@@ -138,9 +97,9 @@ export const HARDWARE = {
       { name: 'DAC', color: '#d81b60', kind: 'audio', pins: ['esp:25', 'spk:IN'] },
     ],
   },
-  // ESP32 decodes MP3 itself (own SD module, SDIO-free N9301 is gone) → internal DAC (GPIO25, mono) →
+  // ESP32 decodes MP3 itself (own SD module) → internal DAC (GPIO25, mono) →
   // mono jack → external AUX-equipped powered speaker (e.g. a Bluetooth speaker in AUX mode). No rocker:
-  // the setup button alone does pause/restart/Wi-Fi setup, same as m5player, but on GPIO26 since GPIO25
+  // the setup button alone does pause/restart/Wi-Fi setup, on GPIO26 since GPIO25
   // is taken by the DAC. Missing tracks are fetched from S3 by card UID and cached on the SD card.
   dacplayer: {
     firmware: 'dac',
@@ -186,11 +145,11 @@ export const HARDWARE = {
   },
 };
 
-// Wokwi diagram.json per variant (parts wired directly, no breadboard; custom chip for the N9301)
+// Wokwi diagram.json per variant (parts wired directly, no breadboard)
 export function wokwiDiagram(variant) {
   const hw = HARDWARE[variant];
   const place = {
-    esp: { top: 0, left: 0 }, rfid: { top: -260, left: -60 }, player: { top: -120, left: 320 }, spk: { top: 60, left: 360 }, usbspk: { top: 60, left: 360 },
+    esp: { top: 0, left: 0 }, rfid: { top: -260, left: -60 }, spk: { top: 60, left: 360 },
     sd: { top: -120, left: 340 }, pot: { top: 220, left: -200 }, led: { top: 260, left: 40 }, r1: { top: 180, left: 0 }, r2: { top: 180, left: 40 }, r3: { top: 180, left: 80 }, sw: { top: 230, left: 220 },
     btn: { top: 330, left: 120 },
   };
