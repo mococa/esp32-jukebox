@@ -5,7 +5,7 @@
 #include "../dac/src/main.cpp"
 
 // ======================================================================= SetupButton gestures (unit level)
-// 1 press = PRESS, 2 quick presses = DOUBLE_PRESS, hold 5 s = HOLD.
+// 1 press = PRESS, 2 quick presses = DOUBLE_PRESS, release after 5-7 s = FORGET_WIFI, after 7-10 s = nothing, after 10 s+ = WIPE.
 
 namespace btn {
 
@@ -16,7 +16,12 @@ struct Rig {
     std::vector<std::pair<uint32_t, G>> got;      // (ms since the rig started, gesture)
     uint32_t t0;
 
-    Rig() { fake::release(Pins::SETUP_BUTTON); b.begin(); t0 = fake::now; }
+    explicit Rig(bool heldAtBoot = false) {
+        if (heldAtBoot) fake::press(Pins::SETUP_BUTTON); else fake::release(Pins::SETUP_BUTTON);
+        b.begin();
+        t0 = fake::now;
+    }
+    HoldStage stage() const { return b.stage(); }
 
     void run(uint32_t ms) {
         for (uint32_t i = 0; i < ms; i++) {
@@ -73,25 +78,88 @@ TEST("button: contact bounce on press and release still counts as one press") {
     CHECK_EQ(r.count(btn::G::PRESS), 1);
 }
 
-TEST("button: holding 5 s is one HOLD, and letting go afterwards adds nothing") {
-    btn::Rig r;
-    r.down(4900);
-    CHECK_EQ(r.got.size(), 0u);
-    r.run(200);
-    CHECK_EQ(r.count(btn::G::HOLD), 1);
-    CHECK(r.when(btn::G::HOLD) >= 5000);
-    r.up(1000);
-    CHECK_EQ(r.got.size(), 1u);
-    r.down(6000);                                       // still held: HOLD must not repeat
-    CHECK_EQ(r.count(btn::G::HOLD), 2);                 // a fresh hold is a fresh HOLD
+namespace btn {
+
+const char* name(G g) {
+    switch (g) {
+        case G::NONE: return "NONE";
+        case G::PRESS: return "PRESS";
+        case G::DOUBLE_PRESS: return "DOUBLE_PRESS";
+        case G::FORGET_WIFI: return "FORGET_WIFI";
+        case G::WIPE: return "WIPE";
+    }
+    return "?";
 }
 
-TEST("button: a hold that follows a tap cancels the pending double-press") {
+// Hold the button for exactly `ms`, let go, wait out the double-press window: every gesture reported, comma separated.
+std::string holdAndRelease(uint32_t ms, uint32_t tapFirst = 0) {
+    Rig r;
+    if (tapFirst) { r.down(tapFirst); r.up(100); }
+    r.down(ms);
+    r.up(1000);
+    std::string s;
+    for (auto& e : r.got) s += (s.empty() ? "" : ",") + std::string(name(e.second));
+    return s;
+}
+
+}
+
+TEST("button hold: releasing at exactly 5 s opens Wi-Fi setup, at 7 s cancels, at 10 s wipes — to the millisecond") {
+    CHECK_EQ(btn::holdAndRelease(4999), "PRESS");                     // just short of 5 s: only a press
+    CHECK_EQ(btn::holdAndRelease(5000), "FORGET_WIFI");
+    CHECK_EQ(btn::holdAndRelease(6999), "FORGET_WIFI");
+    CHECK_EQ(btn::holdAndRelease(7000), "");                          // warning zone: cancelled
+    CHECK_EQ(btn::holdAndRelease(9999), "");
+    CHECK_EQ(btn::holdAndRelease(10000), "WIPE");
+    CHECK_EQ(btn::holdAndRelease(60000), "WIPE");
+}
+
+TEST("button hold: the stage follows the hold time and nothing is reported while the button is down") {
     btn::Rig r;
-    r.down(60); r.up(100);
-    r.down(5200); r.up(1000);
+    CHECK(r.stage() == HoldStage::None);
+    r.down(4900);
+    CHECK(r.stage() == HoldStage::None);
+    r.run(200);
+    CHECK(r.stage() == HoldStage::SetupWifi);
+    r.run(1800);                                                      // 6.9 s
+    CHECK(r.stage() == HoldStage::SetupWifi);
+    r.run(200);                                                       // 7.1 s
+    CHECK(r.stage() == HoldStage::Cancel);
+    r.run(2800);                                                      // 9.9 s
+    CHECK(r.stage() == HoldStage::Cancel);
+    r.run(200);                                                       // 10.1 s
+    CHECK(r.stage() == HoldStage::Wipe);
+    r.run(20000);
+    CHECK(r.stage() == HoldStage::Wipe);                              // stays armed
+    CHECK_EQ(r.got.size(), 0u);                                       // all of it with nothing reported
+    r.up(1000);
+    CHECK(r.stage() == HoldStage::None);
     CHECK_EQ(r.got.size(), 1u);
-    CHECK_EQ(r.count(btn::G::HOLD), 1);
+    CHECK(r.got[0].second == btn::G::WIPE);
+}
+
+TEST("button hold: a hold that follows a tap is just the hold — no press, no double-press") {
+    CHECK_EQ(btn::holdAndRelease(5200, 60), "FORGET_WIFI");
+    CHECK_EQ(btn::holdAndRelease(8000, 60), "");                      // cancelled, and the tap before it is not reported later
+    CHECK_EQ(btn::holdAndRelease(10500, 60), "WIPE");
+}
+
+TEST("button hold: a button already down at power-up counts only once it has been let go") {
+    btn::Rig r(true);
+    r.run(15000);
+    CHECK(r.stage() == HoldStage::None);                              // 15 s down, never armed
+    r.up(1000);
+    CHECK_EQ(r.got.size(), 0u);                                       // letting go reports nothing
+    r.down(60); r.up(700);
+    CHECK_EQ(r.got.size(), 1u);
+    CHECK(r.got[0].second == btn::G::PRESS);                          // after that it works as usual
+}
+
+TEST("button hold: the stages work across the millis() wrap-around") {
+    fake::now = 0xFFFFD000u;                                          // 12 s before the wrap
+    CHECK_EQ(btn::holdAndRelease(5500), "FORGET_WIFI");
+    fake::now = 0xFFFFD000u;
+    CHECK_EQ(btn::holdAndRelease(10500), "WIPE");
 }
 
 TEST("button: gestures survive the millis() wrap-around") {
@@ -151,7 +219,8 @@ void boot(bool wifiSaved = true) {
     setup();
 }
 
-void online() { fake::wifi.link = true; run(100); }
+void connect() { fake::wifi.link = true; run(100); }                                // the link comes up: the green "connected" flash is showing
+void online() { connect(); run(Config::LED_CONNECTED_MS); }                         // ...and has finished: steady blue
 void ready() { boot(); online(); }                                                   // booted and on Wi-Fi
 void tap(const Bytes& uid, uint32_t ms = 100) { fake::placeCard(uid); run(ms); }
 void lift(uint32_t ms = 700) { fake::removeCard(); run(ms); }
@@ -308,7 +377,9 @@ TEST("wifi: saving a network writes ssid and password to /config/wifi.txt, conne
     CHECK(!fake::wifi.apUp);
     CHECK(!fake::dns.running);
     CHECK_HAS(Serial.out, "[WIFI] setup window closed (connected)");
-    CHECK_EQ(t::ledColour(), "blue");
+    CHECK_EQ(t::ledColour(), "green");                               // joined: a moment of green...
+    t::run(Config::LED_CONNECTED_MS);
+    CHECK_EQ(t::ledColour(), "blue");                                // ...then steady blue
 }
 
 TEST("wifi: what /save wrote is what the next boot reads back") {
@@ -364,6 +435,7 @@ TEST("wifi: after a hold the link stays down, with no reconnects, until new cred
     fake::press(Pins::SETUP_BUTTON);
     t::run(5200);
     fake::release(Pins::SETUP_BUTTON);
+    t::run(100);                                                     // the release is acted on once it is debounced
     CHECK_HAS(Serial.out, "[WIFI] link dropped, setup window reopened");
     CHECK(!fake::wifi.link);
     CHECK(fake::wifi.apUp);
@@ -746,6 +818,7 @@ TEST("hold: forgets the network for good, opens the portal, blinks magenta, and 
     fake::press(Pins::SETUP_BUTTON);
     t::run(5200);
     fake::release(Pins::SETUP_BUTTON);
+    t::run(100);
 
     CHECK_HAS(Serial.out, "[WIFI] link dropped, setup window reopened");
     CHECK(fake::sd.files.count("/config/wifi.txt") == 0);            // gone from the SD card
@@ -772,9 +845,171 @@ TEST("hold: works with no Wi-Fi connection too") {
     fake::press(Pins::SETUP_BUTTON);
     t::run(5200);
     fake::release(Pins::SETUP_BUTTON);
+    t::run(100);                                                     // the release is acted on once it is debounced
     CHECK(fake::wifi.apUp);
     CHECK(fake::sd.files.count("/config/wifi.txt") == 0);
     CHECK(t::ledSeen(600) == (std::set<std::string>{"magenta", "off"}));
+}
+
+// ---- staged hold: 5-7 s Wi-Fi setup, 7-10 s cancel, 10 s+ wipe — acting on release, the LED showing the stage while held
+
+static void holdFor(uint32_t ms) {
+    fake::press(Pins::SETUP_BUTTON);
+    t::run(ms);
+    fake::release(Pins::SETUP_BUTTON);
+}
+
+static size_t filesIn(const std::string& dir) {
+    size_t n = 0;
+    for (const auto& f : fake::sd.files) if (fake::parentOf(f.first) == dir) n++;
+    return n;
+}
+
+TEST("hold: while held the LED shows normal, then steady magenta, then red breathing, then red quick blink — and nothing fires") {
+    t::playingA();
+    t::run(300);
+    fake::press(Pins::SETUP_BUTTON);
+    t::run(4900);
+    CHECK_EQ(t::ledColour(), "blue");                                // under 5 s: nothing special
+
+    t::run(200);                                                     // 5.1 s: the colour changes at once, still held
+    CHECK(t::ledSeen(1400) == (std::set<std::string>{"magenta"}));   // steady magenta, 5.1 s to 6.5 s
+
+    t::run(1000);                                                    // 7.5 s: warning zone
+    std::set<std::string> colours;
+    std::set<int> duties;
+    t::run(1900, [&] { colours.insert(t::ledColour()); duties.insert(t::ledDutyNow()); });
+    CHECK(colours == (std::set<std::string>{"red", "off"}));
+    CHECK(duties.size() > 100);                                      // breathing: a smooth fade, not a blink
+
+    t::run(700);                                                     // 10.1 s: wipe armed
+    std::vector<uint32_t> on;
+    bool lit = t::ledDutyNow() > 0;
+    std::set<std::string> alarm;
+    t::run(1500, [&] {
+        const bool now = t::ledDutyNow() > 0;
+        if (now && !lit) on.push_back(fake::now);
+        lit = now;
+        alarm.insert(t::ledColour());
+    });
+    CHECK(alarm == (std::set<std::string>{"red", "off"}));
+    std::set<uint32_t> gaps;
+    for (size_t i = 1; i < on.size(); i++) gaps.insert(on[i] - on[i - 1]);
+    CHECK(gaps == (std::set<uint32_t>{300}));                        // quick blink
+
+    CHECK_LACKS(Serial.out, "link dropped");                         // all of that, and still nothing has happened
+    CHECK_LACKS(Serial.out, "[WIPE]");
+    CHECK(fake::sd.files.count("/config/wifi.txt") == 1);
+    CHECK(fake::sd.files.count("/music/04A1B2C3.mp3") == 1);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+}
+
+TEST("hold: released between 5 and 7 s opens the Wi-Fi setup window and leaves every story alone") {
+    t::playingA();
+    t::run(300);
+    holdFor(6000);
+    t::run(100);
+    CHECK_HAS(Serial.out, "[WIFI] link dropped, setup window reopened");
+    CHECK(fake::wifi.apUp);
+    CHECK(fake::sd.files.count("/config/wifi.txt") == 0);
+    CHECK(fake::sd.files.count("/music/04A1B2C3.mp3") == 1);
+    CHECK_LACKS(Serial.out, "[WIPE]");
+    const long before = fake::audio.decodeLoops;
+    t::run(300);
+    CHECK(fake::audio.decodeLoops > before);                         // still playing
+}
+
+TEST("hold: released between 7 and 10 s cancels — nothing forgotten, nothing wiped, the LED goes back to blue") {
+    t::playingA();
+    t::run(300);
+    holdFor(8500);
+    t::run(100);
+    CHECK(!fake::wifi.apUp);
+    CHECK(fake::sd.files.count("/config/wifi.txt") == 1);
+    CHECK(fake::sd.files.count("/music/04A1B2C3.mp3") == 1);
+    CHECK_LACKS(Serial.out, "link dropped");
+    CHECK_LACKS(Serial.out, "[WIPE]");
+    CHECK_LACKS(Serial.out, "[AUDIO] pause");                        // and it is not read as a press either
+    t::run(700);
+    CHECK(t::ledSeen(1500) == (std::set<std::string>{"blue"}));
+    const long before = fake::audio.decodeLoops;
+    t::run(300);
+    CHECK(fake::audio.decodeLoops > before);
+}
+
+TEST("hold: released after 10 s wipes every story and the saved Wi-Fi, stops the music, and opens the setup window") {
+    t::onSd("04112233");
+    t::onSd("0A0B0C0D");
+    fake::sd.files["/music/DEAD0000.mp3.part"] = "half a download";   // leftovers go too
+    fake::sd.files["/keep.txt"] = "not ours";                        // outside /music and /config: untouched
+    fake::sd.dirs.insert("/music/sub");                              // a stray sub-folder is left alone
+    fake::sd.files["/music/sub/x.mp3"] = "nested";
+    t::playingA();
+    t::run(300);
+    CHECK_EQ(filesIn("/music"), 4u);
+
+    std::set<std::string> colours;
+    std::set<int> duties;
+    int removals = 0;
+    std::vector<std::string> removedPaths;
+    fake::sd.onRemove = [&](const std::string& p) { removals++; removedPaths.push_back(p); colours.insert(t::ledColour()); duties.insert(t::ledDutyNow()); };
+
+    holdFor(10500);
+    t::run(100);
+
+    CHECK_HAS(Serial.out, "[WIPE] deleting stories and settings from the SD card");
+    CHECK_HAS(Serial.out, "[WIPE] done, 5 files removed");           // 4 in /music + wifi.txt
+    CHECK_EQ(filesIn("/music"), 0u);
+    CHECK_EQ(filesIn("/config"), 0u);
+    CHECK(fake::sd.dirs.count("/music") == 1);                       // the folders stay
+    CHECK(fake::sd.dirs.count("/config") == 1);
+    CHECK(fake::sd.files.count("/keep.txt") == 1);
+    CHECK(colours == (std::set<std::string>{"red"}));                // solid red the whole time it deletes...
+    CHECK(duties == (std::set<int>{255}));
+    CHECK(removals >= 5);                                            // every file was deleted one by one (forgetting Wi-Fi tries once more, harmlessly)
+    CHECK(std::find(removedPaths.begin(), removedPaths.end(), "/music/sub") == removedPaths.end());   // a sub-folder is not "removed" as if it were a file
+    CHECK(fake::sd.dirs.count("/music/sub") == 1);
+    CHECK(fake::sd.files.count("/music/sub/x.mp3") == 1);            // only the files directly in /music and /config are wiped
+
+    CHECK(t::eventIndex("audio.stop") != (size_t)-1);                // the music stopped first
+    const long frozen = fake::audio.decodeLoops;
+    t::run(300);
+    CHECK_EQ(fake::audio.decodeLoops, frozen);
+
+    CHECK(fake::wifi.apUp);                                          // ...and then the setup window opens
+    CHECK(fake::wifi.erased >= 1);
+    CHECK(!fake::wifi.link);
+    CHECK(t::ledSeen(600) == (std::set<std::string>{"magenta", "off"}));
+
+    t::lift();                                                       // card A's story is gone, and there is no network to fetch it
+    t::tap(t::A);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    CHECK_HAS(Serial.out, "[JUKEBOX] No Wi-Fi, cannot download.");
+}
+
+TEST("hold: the wipe works with no Wi-Fi connection and an empty music folder") {
+    t::boot();
+    t::run(300);
+    holdFor(10500);
+    t::run(100);
+    CHECK_HAS(Serial.out, "[WIPE] done, 1 files removed");           // just the saved Wi-Fi
+    CHECK(fake::wifi.apUp);
+}
+
+TEST("hold: a button already down at power-up (a latched rocker) is ignored until it is let go") {
+    fake::press(Pins::SETUP_BUTTON);
+    t::ready();
+    t::run(12000);                                                   // well into 'wipe' territory
+    CHECK(t::ledSeen(1000) == (std::set<std::string>{"blue"}));      // the LED never changes
+    fake::release(Pins::SETUP_BUTTON);
+    t::run(1000);
+    CHECK(!fake::wifi.apUp);
+    CHECK(fake::sd.files.count("/config/wifi.txt") == 1);
+    CHECK_LACKS(Serial.out, "[WIPE]");
+    CHECK_LACKS(Serial.out, "link dropped");
+    holdFor(5500);                                                   // but the next hold counts normally
+    t::run(100);
+    CHECK(fake::wifi.apUp);
 }
 
 TEST("hold: after forgetting, a newly saved network is joined and remembered") {
@@ -789,7 +1024,9 @@ TEST("hold: after forgetting, a newly saved network is joined and remembered") {
     fake::wifi.link = true;
     t::run(100);
     CHECK(!fake::wifi.apUp);
-    CHECK_EQ(t::ledColour(), "blue");
+    CHECK_EQ(t::ledColour(), "green");                               // joined: a moment of green...
+    t::run(Config::LED_CONNECTED_MS);
+    CHECK_EQ(t::ledColour(), "blue");                                // ...then steady blue
 }
 
 // ======================================================================= Wi-Fi up vs down: playback and LED
@@ -1225,6 +1462,86 @@ TEST("LED rhythms in the app: setup blinks every 500 ms, an error every 300 ms")
     fake::placeCard(t::A);
     t::run(10);
     CHECK(period(2000) == (std::set<uint32_t>{300}));
+}
+
+// ---- green "you're online" flash when Wi-Fi comes up
+
+TEST("LED: when Wi-Fi comes up the LED is steady green for 1.5 s, then steady blue") {
+    StatusLed l;
+    l.begin();
+    CHECK_EQ(lp::show(l, 0), "amber");
+    l.setWifi(true);
+    fake::now = 100;
+    l.flashConnected();
+    for (uint32_t ms = 100; ms < 1600; ms++) { CHECK_EQ(lp::show(l, ms), "green"); CHECK_EQ(t::ledDutyNow(), 255); }
+    CHECK_EQ(lp::show(l, 1600), "blue");
+    CHECK_EQ(t::ledDutyNow(), 255);
+}
+
+TEST("LED: losing the link during the green flash drops straight to amber") {
+    StatusLed l;
+    l.begin();
+    l.setWifi(true);
+    fake::now = 0;
+    l.flashConnected();
+    CHECK_EQ(lp::show(l, 0), "green");
+    l.setWifi(false);
+    CHECK_EQ(lp::show(l, 1), "amber");
+    l.setWifi(true);
+    CHECK_EQ(lp::show(l, 2), "blue");                                // the old flash is not resurrected
+}
+
+TEST("LED: priority — error beats download beats the green flash beats the setup blink beats Wi-Fi state") {
+    StatusLed l;
+    l.begin();
+    l.setWifi(true);
+    l.setSetup(true);
+    fake::now = 0;
+    l.flashConnected();
+    CHECK_EQ(lp::show(l, 0), "green");
+    l.setDownloading(true);
+    l.flashError();
+    CHECK_EQ(lp::show(l, 1), "red");
+    l.clearError();
+    CHECK_EQ(lp::show(l, 2), "blue");                                // downloading (breathing) wins over green
+    l.setDownloading(false);
+    CHECK_EQ(lp::show(l, 3), "green");
+    CHECK_EQ(lp::show(l, 1500), "magenta");                          // flash over: the setup blink shows
+}
+
+TEST("connecting: LED amber while waiting, green for 1.5 s once online, then steady blue") {
+    t::boot();
+    t::run(300);
+    CHECK_EQ(t::ledColour(), "amber");
+    t::connect();
+    CHECK_EQ(t::ledColour(), "green");
+    CHECK(t::ledSeen(1300) == (std::set<std::string>{"green"}));
+    t::run(200);
+    CHECK(t::ledSeen(2000) == (std::set<std::string>{"blue"}));
+}
+
+TEST("connecting: every time the link comes back the green flash shows again") {
+    t::ready();
+    fake::wifi.link = false;
+    t::run(200);
+    CHECK_EQ(t::ledColour(), "amber");
+    t::connect();
+    CHECK_EQ(t::ledColour(), "green");
+    t::run(Config::LED_CONNECTED_MS);
+    CHECK_EQ(t::ledColour(), "blue");
+}
+
+TEST("connecting: playing music does not stop the green flash, and the flash does not stop the music") {
+    t::onSd("04A1B2C3");
+    t::boot();
+    t::run(300);
+    t::tap(t::A);
+    t::connect();
+    CHECK_EQ(t::ledColour(), "green");
+    const long before = fake::audio.decodeLoops;
+    t::run(500);
+    CHECK(fake::audio.decodeLoops > before);
+    CHECK_EQ(t::ledColour(), "green");
 }
 
 // ======================================================================= volume knob: 0 = mute, 1 = max, linear between

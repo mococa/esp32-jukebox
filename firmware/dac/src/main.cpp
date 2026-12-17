@@ -10,6 +10,7 @@
 // fight the RC522 (VSPI) on a shared bus. Both chip selects driven HIGH before either bus inits.
 #include <Arduino.h>
 #include <functional>
+#include <vector>
 #include <SPI.h>
 #include <SD.h>
 #include <MFRC522.h>
@@ -47,7 +48,9 @@ namespace Config {
     constexpr char AP_NAME[] = "Jukebox-Setup";
     constexpr uint32_t WIFI_RETRY_MS = 30000;                // saved network retried this often
     constexpr uint32_t SETUP_WINDOW_MS = 5UL * 60 * 1000;    // Wi-Fi setup window after a hold
-    constexpr uint32_t SETUP_HOLD_MS = 5000;                 // hold this long: forget Wi-Fi, reopen window
+    constexpr uint32_t SETUP_HOLD_MS = 5000;                 // held this long (and released before CANCEL): forget Wi-Fi, open the setup window
+    constexpr uint32_t SETUP_CANCEL_MS = 7000;               // held past this: a warning; releasing cancels, nothing happens
+    constexpr uint32_t SETUP_WIPE_MS = 10000;                // held past this: releasing wipes the stories and settings off the SD card
     constexpr float MAX_VOLUME = 1.0f;                       // gain with the knob fully up: 1.0 = unity
     constexpr uint32_t POT_MUTE_MV = 150;                    // knob at or below this: exactly 0 (the ESP32 ADC is unreliable under ~150 mV)
     constexpr uint32_t POT_FULL_MV = 3150;                   // knob at or above this: exactly MAX_VOLUME (symmetric dead zone; the ADC saturates near the top)
@@ -55,6 +58,7 @@ namespace Config {
     constexpr uint32_t LED_BLINK_MS = 500;                   // Blink: one on+off cycle
     constexpr uint32_t LED_QUICK_MS = 300;                   // QuickBlink: one on+off cycle
     constexpr uint32_t LED_ERROR_MS = 3000;                  // how long a card error is shown
+    constexpr uint32_t LED_CONNECTED_MS = 1500;              // green "you're online" flash when Wi-Fi comes up
     constexpr float LED_GAMMA = 2.2f;                        // perceived brightness ~ duty^(1/2.2)
     constexpr uint32_t LED_PWM_HZ = 5000;
     constexpr char S3_BASE_URL[] = "https://YOUR_BUCKET.s3.YOUR_REGION.amazonaws.com";
@@ -74,14 +78,22 @@ float volumeForKnob(uint32_t mv) {
     return Config::MAX_VOLUME * (float)(mv - Config::POT_MUTE_MV) / (float)(Config::POT_FULL_MV - Config::POT_MUTE_MV);
 }
 
+// What letting go of the setup button would do right now, by how long it has been held (see SetupButton).
+enum class HoldStage { None, SetupWifi, Cancel, Wipe };
+
 // ───────────────────────── status LED ─────────────────────────
 //  Each signal is a colour plus a rhythm; the most urgent one wins:
+//      wiping the SD card                        red      Steady
+//      button held 5-7 s (release: Wi-Fi setup)  magenta  Steady
+//      button held 7-10 s (release: cancels)     red      SlowBlink  (breathes: careful)
+//      button held 10 s+ (release: wipes)        red      QuickBlink
 //      error (a few seconds) / fatal (forever)   red      QuickBlink
 //      downloading                               blue     SlowBlink  (breathes: a smooth fade up and down)
+//      Wi-Fi just connected (a moment)           green    Steady
 //      Wi-Fi setup window open                   magenta  Blink
 //      Wi-Fi up                                  blue     Steady
 //      Wi-Fi down                                amber    Steady
-enum class LedColour { Off, Red, Amber, Blue, Magenta };
+enum class LedColour { Off, Red, Amber, Green, Blue, Magenta };
 enum class LedRhythm { Steady, SlowBlink, Blink, QuickBlink };
 
 struct LedPattern {
@@ -117,9 +129,10 @@ class StatusLed {
     // LEDC channels, one per colour (Arduino-ESP32 core 2.x API; core 3 renames these to ledcAttach/ledcWrite(pin))
     static constexpr uint8_t CHANNEL_R = 0, CHANNEL_G = 1, CHANNEL_B = 2;
 
-    bool wifiUp = false, downloading = false, setup = false, fatal = false;
-    bool errorOn = false;
-    uint32_t errorUntil = 0;
+    bool wifiUp = false, downloading = false, setup = false, fatal = false, wiping = false;
+    HoldStage hold = HoldStage::None;
+    bool errorOn = false, connectedOn = false;
+    uint32_t errorUntil = 0, connectedUntil = 0;
 
     LedPattern shown{ LedColour::Off, LedRhythm::Steady };
     uint32_t shownSince = 0;
@@ -127,16 +140,22 @@ class StatusLed {
     int writtenDuty = -1;                              // -1: nothing written yet; later writes only on change
 
     LedPattern pattern(uint32_t now) {
-        if (errorOn && (int32_t)(now - errorUntil) >= 0) errorOn = false;    // the flash is over
+        if (errorOn && (int32_t)(now - errorUntil) >= 0) errorOn = false;                // the flash is over
+        if (connectedOn && (int32_t)(now - connectedUntil) >= 0) connectedOn = false;
+        if (wiping)                      return { LedColour::Red, LedRhythm::Steady };
+        if (hold == HoldStage::SetupWifi) return { LedColour::Magenta, LedRhythm::Steady };
+        if (hold == HoldStage::Cancel)    return { LedColour::Red, LedRhythm::SlowBlink };
+        if (hold == HoldStage::Wipe)      return { LedColour::Red, LedRhythm::QuickBlink };
         if (fatal || errorOn) return { LedColour::Red, LedRhythm::QuickBlink };
         if (downloading)      return { LedColour::Blue, LedRhythm::SlowBlink };
+        if (connectedOn)      return { LedColour::Green, LedRhythm::Steady };
         if (setup)            return { LedColour::Magenta, LedRhythm::Blink };
         return { wifiUp ? LedColour::Blue : LedColour::Amber, LedRhythm::Steady };
     }
 
     void write(LedColour c, uint8_t duty) {
         const bool r = c == LedColour::Red || c == LedColour::Amber || c == LedColour::Magenta;
-        const bool g = c == LedColour::Amber;
+        const bool g = c == LedColour::Amber || c == LedColour::Green;
         const bool b = c == LedColour::Blue || c == LedColour::Magenta;
         ledcWrite(CHANNEL_R, r ? duty : 0);
         ledcWrite(CHANNEL_G, g ? duty : 0);
@@ -153,12 +172,15 @@ public:
         write(LedColour::Off, 0);
     }
 
-    void setWifi(bool up) { wifiUp = up; }
+    void setWifi(bool up) { wifiUp = up; if (!up) connectedOn = false; }     // losing the link cancels the "connected" flash
     void setDownloading(bool on) { downloading = on; }
     void setSetup(bool on) { setup = on; }
+    void flashConnected(uint32_t ms = Config::LED_CONNECTED_MS) { connectedOn = true; connectedUntil = millis() + ms; }
     void flashError(uint32_t ms = Config::LED_ERROR_MS) { errorOn = true; errorUntil = millis() + ms; }
     void clearError() { errorOn = false; }
     void setFatal() { fatal = true; }                  // nothing recovers from this: it never expires
+    void setHold(HoldStage s) { hold = s; }
+    void setWiping(bool on) { wiping = on; }
 
     void loop() {
         const uint32_t now = millis();
@@ -203,6 +225,28 @@ public:
     }
     bool forgetWiFiCredentials() { return SD.remove(Config::WIFI_FILE); }
 
+    // Deletes every file directly inside `dir` (the folder stays). Names are collected first because deleting while
+    // iterating can skip entries. `tick` runs per file. Returns how many files were removed.
+    size_t clearDirectory(const char* dir, const std::function<void()>& tick) {
+        std::vector<String> paths;
+        File d = SD.open(dir);
+        if (!d || !d.isDirectory()) return 0;
+        for (File f = d.openNextFile(); f; f = d.openNextFile()) {
+            if (f.isDirectory()) continue;
+            String p = f.name();
+            if (!p.startsWith("/")) p = String(dir) + "/" + p;      // core 2.x returns the bare name, some versions the full path
+            paths.push_back(p);
+        }
+        d.close();
+        size_t removed = 0;
+        for (const String& p : paths) { tick(); if (SD.remove(p.c_str())) removed++; }
+        return removed;
+    }
+    // Factory reset of the card: every story in /music and everything in /config (the saved Wi-Fi).
+    size_t wipe(const std::function<void()>& tick) {
+        return clearDirectory(Config::MUSIC_DIRECTORY, tick) + clearDirectory(Config::CONFIG_DIRECTORY, tick);
+    }
+
     // streams `url` to <track>.part, renames on success; `tick` runs on every pass of the transfer loop
     bool download(const String& uid, WiFiClientSecure& client, const String& url, const std::function<void()>& tick) {
         HTTPClient http;
@@ -236,14 +280,17 @@ public:
 };
 
 // ───────────────────────── setup button  (to GND, INPUT_PULLUP) ─────────────────────────
-//   1 press           → pause / resume
-//   2 quick presses   → restart the current track from 0
-//   hold 5 s          → forget the Wi-Fi link and (re)open the setup window
+//   1 press                      → pause / resume
+//   2 quick presses              → restart the current track from 0
+//   hold, release at 5 to 7 s    → forget the Wi-Fi network and (re)open the setup window
+//   hold, release at 7 to 10 s   → nothing: cancelled
+//   hold, release after 10 s     → wipe the stories and settings off the SD card, then open the setup window
+// While it is held, stage() says which of those a release would do right now, so the LED can show it.
 class SetupButton {
 
 public:
 
-    enum class Gesture { NONE, PRESS, DOUBLE_PRESS, HOLD };
+    enum class Gesture { NONE, PRESS, DOUBLE_PRESS, FORGET_WIFI, WIPE };
 
 private:
 
@@ -255,12 +302,20 @@ private:
     bool raw = false;
     uint32_t rawChangedAt = 0;
     uint32_t pressedAt = 0;
-    bool holdFired = false;
+    bool ignoreUntilRelease = false;    // already down at power-up (a latched rocker, a stuck button): only counts once let go
+    HoldStage current = HoldStage::None;
 
     bool awaitingSecond = false;
     uint32_t releasedAt = 0;
 
     bool read() const { return digitalRead(pin) == LOW; }
+
+    static HoldStage stageFor(uint32_t held) {
+        if (held >= Config::SETUP_WIPE_MS)   return HoldStage::Wipe;
+        if (held >= Config::SETUP_CANCEL_MS) return HoldStage::Cancel;
+        if (held >= Config::SETUP_HOLD_MS)   return HoldStage::SetupWifi;
+        return HoldStage::None;
+    }
 
 public:
 
@@ -270,7 +325,11 @@ public:
         pinMode(pin, INPUT_PULLUP);
         raw = down = read();
         pressedAt = millis();
+        ignoreUntilRelease = down;
     }
+
+    // What releasing the button right now would do (None while it is up or for a normal press).
+    HoldStage stage() const { return current; }
 
     Gesture poll() {
         const uint32_t now = millis();
@@ -280,31 +339,30 @@ public:
 
         Gesture result = Gesture::NONE;
 
-        if (now - rawChangedAt < DEBOUNCE_MS || raw == down) {
-
-            if (down && !holdFired && now - pressedAt >= Config::SETUP_HOLD_MS) {
-                holdFired = true;
-                awaitingSecond = false;
-                result = Gesture::HOLD;
-            }
-
-        } else {
+        if (now - rawChangedAt >= DEBOUNCE_MS && raw != down) {
 
             down = raw;
             if (down) {
                 pressedAt = now;
-                holdFired = false;
-            } else if (!holdFired) {
-                if (awaitingSecond) { awaitingSecond = false; result = Gesture::DOUBLE_PRESS; }
-                else { awaitingSecond = true; releasedAt = now; }
+            } else if (ignoreUntilRelease) {
+                ignoreUntilRelease = false;
+            } else {
+                const HoldStage held = stageFor(now - pressedAt);
+                if (held == HoldStage::Wipe)           { awaitingSecond = false; result = Gesture::WIPE; }
+                else if (held == HoldStage::Cancel)    { awaitingSecond = false; }                        // let go in the warning zone: nothing happens
+                else if (held == HoldStage::SetupWifi) { awaitingSecond = false; result = Gesture::FORGET_WIFI; }
+                else if (awaitingSecond)               { awaitingSecond = false; result = Gesture::DOUBLE_PRESS; }
+                else                                   { awaitingSecond = true; releasedAt = now; }
             }
         }
 
+        // nothing followed the first release within the window: it really was a single press
         if (awaitingSecond && !down && now - releasedAt >= DOUBLE_PRESS_MS) {
             awaitingSecond = false;
             result = Gesture::PRESS;
         }
 
+        current = down && !ignoreUntilRelease ? stageFor(now - pressedAt) : HoldStage::None;
         return result;
     }
 
@@ -412,6 +470,7 @@ public:
         if (up && !linked && autoConnect) {
             Serial.printf("[WIFI] online, IP %s\n", WiFi.localIP().toString().c_str());
             closePortal("connected");
+            led.flashConnected();
         }
         led.setWifi(up);
         linked = up;
@@ -526,6 +585,19 @@ void handleCard(const String& uid) {
     currentUid = uid; led.clearError();
 }
 
+// Hold 10 s and release: factory reset. Deletes every story and the saved Wi-Fi from the SD card, then opens the setup window.
+void wipeAndOpen() {
+    Serial.println("[WIPE] deleting stories and settings from the SD card");
+    audio.stop();                                   // no file may be open while it is deleted
+    currentUid = "";
+    led.setWiping(true); led.loop();
+    const size_t removed = storage.wipe([] { led.loop(); });
+    led.setWiping(false);
+    rfid.forget();
+    Serial.printf("[WIPE] done, %u files removed\n", (unsigned)removed);
+    wifi.forgetAndOpen();
+}
+
 void health() {
     Serial.println("[HEALTH] ------------------------------------------------");
 
@@ -570,7 +642,9 @@ void loop() {
     wifi.loop();
     led.setSetup(wifi.isPortalOpen());
 
-    switch (setupButton.poll()) {
+    const SetupButton::Gesture gesture = setupButton.poll();
+    led.setHold(setupButton.stage());              // while held, the LED shows what releasing now would do
+    switch (gesture) {
         case SetupButton::Gesture::PRESS:
             if (audio.isPlaying()) {       // isPlaying() stays true while paused: the decoder is never stopped
                 if (audio.isPaused()) audio.resume(); else audio.pause();
@@ -579,8 +653,11 @@ void loop() {
         case SetupButton::Gesture::DOUBLE_PRESS:
             if (!currentUid.isEmpty()) { Serial.printf("[JUKEBOX] restart %s\n", currentUid.c_str()); audio.play(storage.trackPath(currentUid)); }
             break;
-        case SetupButton::Gesture::HOLD:
+        case SetupButton::Gesture::FORGET_WIFI:
             wifi.forgetAndOpen();
+            break;
+        case SetupButton::Gesture::WIPE:
+            wipeAndOpen();
             break;
         case SetupButton::Gesture::NONE:
             break;
