@@ -25,8 +25,10 @@ struct Wifi {
     std::string apPassword = "<none>";
     std::vector<std::pair<std::string, std::string>> begins;     // WiFi.begin(ssid, pass) calls
     int disconnects = 0;
+    int erased = 0;                 // disconnect(..., eraseap = true): the driver's own saved copy wiped
 };
 inline Wifi wifi;
+inline std::function<void()> onNetRead;      // runs on every read from a network stream
 }
 
 class WiFiClient {
@@ -34,11 +36,14 @@ public:
     std::string data;
     size_t pos = 0;
     bool open = false;
+    uint32_t readMs = 0;            // network time each readBytes() costs
     bool stalled = false;
 
     virtual ~WiFiClient() = default;
     int available() { return (int)(data.size() - pos); }
     size_t readBytes(uint8_t* buf, size_t n) {
+        fake::now += readMs;
+        if (fake::onNetRead) fake::onNetRead();
         n = std::min(n, data.size() - pos);
         memcpy(buf, data.data() + pos, n);
         pos += n;
@@ -63,7 +68,7 @@ public:
         fake::events.push_back(std::string("wifi.begin ") + ssid);
         return WL_DISCONNECTED;
     }
-    bool disconnect(bool = false, bool = false) { fake::wifi.disconnects++; fake::wifi.link = false; return true; }
+    bool disconnect(bool = false, bool eraseap = false) { fake::wifi.disconnects++; if (eraseap) fake::wifi.erased++; fake::wifi.link = false; return true; }
     wl_status_t status() { return fake::wifi.link ? WL_CONNECTED : WL_DISCONNECTED; }
     IPAddress localIP() { return IPAddress(192, 168, 1, 50); }
 };

@@ -15,6 +15,7 @@ struct S3 {
     std::map<std::string, S3Object> routes;
     std::vector<std::string> requests;                       // every GET, in order
     std::function<void()> onGet;                             // runs at the moment a GET is issued
+    uint32_t msPerRead = 0;                                  // network time each chunk read takes (a slow link)
 };
 inline S3 s3;
 }
@@ -37,6 +38,7 @@ public:
         stream_ = WiFiClient();
         stream_.data = o.code == 200 ? o.body : "";
         stream_.stalled = o.stalls;
+        stream_.readMs = fake::s3.msPerRead;
         stream_.open = true;
         size_ = o.advertised == -2 ? (int)o.body.size() : (int)o.advertised;
         return o.code;

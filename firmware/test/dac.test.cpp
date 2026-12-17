@@ -139,11 +139,13 @@ std::string track(const std::string& uid) { return "/music/" + uid + ".mp3"; }
 void onSd(const std::string& uid, const std::string& body = "MP3-A") { fake::sd.files[track(uid)] = body; }
 void onS3(const std::string& uid, const std::string& body = "MP3-FROM-S3") { fake::s3.routes[url(uid)].body = body; }
 
+uint32_t knobMv = 1650;                                                             // where the volume knob sits at power-up (half)
+
 void boot(bool wifiSaved = true) {
     fake::sd.dirs.insert("/music");
     fake::sd.dirs.insert("/config");
     if (wifiSaved) fake::sd.files["/config/wifi.txt"] = "home\r\nsecret\r\n";      // println() ends lines with CRLF
-    fake::adcMv[Pins::POT] = 1650;
+    fake::adcMv[Pins::POT] = knobMv;
     setup();
 }
 
@@ -655,27 +657,345 @@ TEST("button: two quick presses before any card was played do nothing") {
     CHECK_LACKS(Serial.out, "restart");
 }
 
-// ======================================================================= volume knob
+// ======================================================================= setup button, offline and online
+// The button logic must not care whether Wi-Fi is up: same flows, both ways.
 
-TEST("volume: the pot maps 0..3300 mV onto 0..0.85 gain and ignores jitter below 0.01") {
-    t::ready();
-    t::run(200);
-    CHECK(fabsf(fake::audio.gain - 0.425f) < 0.002f);           // knob at half
+static void pauseThenResume(bool online) {
+    online ? t::ready() : t::boot();
+    t::onSd("04A1B2C3");
+    t::tap(t::A);
+    t::run(300);
+    t::click();
+    t::run(600);
+    CHECK_HAS(Serial.out, "[AUDIO] pause");
+    const long frozen = fake::audio.decodeLoops;
+    t::run(500);
+    CHECK_EQ(fake::audio.decodeLoops, frozen);
+    t::click();
+    t::run(600);
+    CHECK_HAS(Serial.out, "[AUDIO] resume");
+    CHECK(fake::audio.decodeLoops > frozen);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+}
+TEST("button online: one press pauses, the next press resumes") { pauseThenResume(true); }
+TEST("button offline: one press pauses, the next press resumes") { pauseThenResume(false); }
 
-    fake::adcMv[Pins::POT] = 3300;  t::run(200);
-    CHECK(fabsf(fake::audio.gain - 0.85f) < 1e-4f);
-    fake::adcMv[Pins::POT] = 0;     t::run(200);
-    CHECK(fabsf(fake::audio.gain - 0.0f) < 1e-4f);
-    fake::adcMv[Pins::POT] = 3300;  t::run(200);
-    fake::adcMv[Pins::POT] = 3290;  t::run(200);                // 0.0026 away: not worth a driver call
-    CHECK(fabsf(fake::audio.gain - 0.85f) < 1e-4f);
+static void doublePressRestartsFromZero(bool online) {
+    fake::audio.trackLoops = 3000;                                   // a 3 s track
+    online ? t::ready() : t::boot();
+    t::onSd("04A1B2C3");
+    t::tap(t::A);
+    t::run(1500);                                                    // half way
+    t::click(); t::run(100); t::click();
+    t::run(500);                                                     // restarted ~0.6 s ago
+    CHECK_HAS(Serial.out, "[JUKEBOX] restart 04A1B2C3");
+    CHECK_EQ(fake::audio.plays.size(), 2u);
+    t::run(2000);                                                    // without a restart it would have ended by now
+    CHECK_LACKS(Serial.out, "[AUDIO] Finished.");
+    t::run(1500);
+    CHECK_HAS(Serial.out, "[AUDIO] Finished.");                      // and a full 3 s after the restart it does
+}
+TEST("button online: two quick presses play the track again from the very start") { doublePressRestartsFromZero(true); }
+TEST("button offline: two quick presses play the track again from the very start") { doublePressRestartsFromZero(false); }
+
+TEST("button: restarting a paused track plays it from 0 (and the next press pauses again)") {
+    t::playingA();
+    t::run(300);
+    t::click(); t::run(600);                                         // paused
+    const long frozen = fake::audio.decodeLoops;
+    t::click(); t::run(100); t::click(); t::run(600);                // double press
+    CHECK_EQ(fake::audio.plays.size(), 2u);
+    CHECK(fake::audio.decodeLoops > frozen);                         // playing again, not left paused
+    t::click(); t::run(600);
+    CHECK_HAS(Serial.out, "[AUDIO] pause");                          // so the next single press is a PAUSE
+    CHECK_LACKS(Serial.out, "[AUDIO] resume");
 }
 
-TEST("volume: a reading above full scale clamps to the 0.85 ceiling") {
+TEST("button: dropping another card while paused plays it, un-paused") {
+    t::onSd("04112233");
+    t::playingA();
+    t::run(300);
+    t::click(); t::run(600);
+    t::lift();
+    t::tap(t::B);
+    CHECK_EQ(fake::audio.plays.size(), 2u);
+    const long before = fake::audio.decodeLoops;
+    t::run(300);
+    CHECK(fake::audio.decodeLoops > before);
+    t::click(); t::run(600);
+    CHECK_HAS(Serial.out, "[AUDIO] pause");
+    CHECK_LACKS(Serial.out, "[AUDIO] resume");
+}
+
+// ======================================================================= hold 5 s: forget Wi-Fi
+
+TEST("hold: not yet at 4.9 s, and nothing is forgotten") {
     t::ready();
-    fake::adcMv[Pins::POT] = 3600;
-    t::run(200);
-    CHECK(fabsf(fake::audio.gain - Config::MAX_VOLUME) < 1e-4f);
+    fake::press(Pins::SETUP_BUTTON);
+    t::run(4900);
+    CHECK(!fake::wifi.apUp);
+    CHECK(fake::sd.files.count("/config/wifi.txt") == 1);
+    CHECK_LACKS(Serial.out, "link dropped");
+}
+
+TEST("hold: forgets the network for good, opens the portal, blinks magenta, and the music keeps playing") {
+    t::playingA();
+    t::run(300);
+    fake::press(Pins::SETUP_BUTTON);
+    t::run(5200);
+    fake::release(Pins::SETUP_BUTTON);
+
+    CHECK_HAS(Serial.out, "[WIFI] link dropped, setup window reopened");
+    CHECK(fake::sd.files.count("/config/wifi.txt") == 0);            // gone from the SD card
+    CHECK(fake::wifi.erased >= 1);                                   // and from the Wi-Fi driver's own storage
+    String ssid, pass;
+    Storage afterReboot;
+    CHECK(!afterReboot.loadWiFiCredentials(ssid, pass));             // a power cycle finds no network: opens the portal at once
+    CHECK(fake::wifi.apUp);
+    CHECK_EQ(fake::wifi.apName, "Jukebox-Setup");
+    CHECK(fake::dns.running);
+    CHECK(!fake::wifi.link);
+
+    CHECK(t::ledSeen(600) == (std::set<std::string>{"magenta", "off"}));
+
+    const long before = fake::audio.decodeLoops;                     // not paused, not stopped
+    t::run(300);
+    CHECK(fake::audio.decodeLoops > before);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    CHECK_LACKS(Serial.out, "[AUDIO] pause");
+}
+
+TEST("hold: works with no Wi-Fi connection too") {
+    t::boot();
+    fake::press(Pins::SETUP_BUTTON);
+    t::run(5200);
+    fake::release(Pins::SETUP_BUTTON);
+    CHECK(fake::wifi.apUp);
+    CHECK(fake::sd.files.count("/config/wifi.txt") == 0);
+    CHECK(t::ledSeen(600) == (std::set<std::string>{"magenta", "off"}));
+}
+
+TEST("hold: after forgetting, a newly saved network is joined and remembered") {
+    t::ready();
+    fake::press(Pins::SETUP_BUTTON);
+    t::run(5200);
+    fake::release(Pins::SETUP_BUTTON);
+    fake::request(HTTP_POST, "/save", {{"ssid", "NewNet"}, {"password", "pw"}});
+    t::run(50);
+    CHECK_EQ(fake::wifi.begins.back().first, "NewNet");
+    CHECK_EQ(fake::sd.files["/config/wifi.txt"], "NewNet\r\npw\r\n");
+    fake::wifi.link = true;
+    t::run(100);
+    CHECK(!fake::wifi.apUp);
+    CHECK_EQ(t::ledColour(), "blue");
+}
+
+// ======================================================================= Wi-Fi up vs down: playback and LED
+
+TEST("offline: a track already on the SD card plays with Wi-Fi never connected; LED amber, never red") {
+    t::onSd("04A1B2C3");
+    t::boot();                                                       // the link never comes up
+    t::run(300);
+    t::tap(t::A);
+    const std::vector<std::string> want{"/music/04A1B2C3.mp3"};
+    CHECK(fake::audio.plays == want);
+    CHECK(fake::s3.requests.empty());
+    CHECK_LACKS(Serial.out, "No Wi-Fi");
+    CHECK(t::ledSeen(1500) == (std::set<std::string>{"amber"}));
+}
+
+TEST("offline: with no network configured at all (setup window open) cached tracks still play") {
+    t::onSd("04A1B2C3");
+    t::boot(false);
+    t::run(300);
+    t::tap(t::A);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    CHECK(t::ledSeen(600) == (std::set<std::string>{"magenta", "off"}));
+}
+
+TEST("online: a cached track plays and the LED is a steady blue") {
+    t::onSd("04A1B2C3");
+    t::ready();
+    t::tap(t::A);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    CHECK(t::ledSeen(1500) == (std::set<std::string>{"blue"}));
+}
+
+TEST("wifi drops mid-track: the music carries on, LED goes amber, and blue again when it returns") {
+    t::playingA();
+    t::run(300);
+    CHECK_EQ(t::ledColour(), "blue");
+    fake::wifi.link = false;
+    long before = fake::audio.decodeLoops;
+    t::run(500);
+    CHECK_EQ(t::ledColour(), "amber");
+    CHECK(fake::audio.decodeLoops > before);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    t::online();
+    CHECK_EQ(t::ledColour(), "blue");
+}
+
+TEST("wifi down for minutes mid-track: reconnect attempts never interrupt the music") {
+    t::playingA();
+    fake::wifi.link = false;
+    const size_t attempts = fake::wifi.begins.size();
+    const long before = fake::audio.decodeLoops;
+    t::run(65000);
+    CHECK(fake::wifi.begins.size() >= attempts + 2);
+    CHECK(fake::audio.decodeLoops > before + 60000);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+}
+
+TEST("offline: an unknown card is reported by the red blink, plays nothing and touches no network") {
+    t::boot();
+    t::run(300);
+    t::tap(t::A);
+    CHECK_HAS(Serial.out, "[JUKEBOX] No Wi-Fi, cannot download.");
+    CHECK(fake::s3.requests.empty());
+    CHECK(fake::audio.plays.empty());
+    CHECK(t::ledSeen(1000) == (std::set<std::string>{"red", "off"}));            // not the amber of 'Wi-Fi down'
+}
+
+TEST("offline: an unknown card while a track plays does not cut the track off") {
+    t::onSd("04A1B2C3");
+    t::boot();
+    t::run(300);
+    t::tap(t::A);
+    t::lift();
+    t::tap(t::B);                                                    // B is not on the card and there is no network
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    CHECK(t::eventIndex("audio.stop") == (size_t)-1);
+    const long before = fake::audio.decodeLoops;
+    t::run(300);
+    CHECK(fake::audio.decodeLoops > before);
+    CHECK(t::ledSeen(600) == (std::set<std::string>{"red", "off"}));
+}
+
+TEST("download: the LED is the blue blink — on and off — for the whole transfer, then steady blue") {
+    t::onS3("04A1B2C3", std::string(10 * 1024, 'x'));
+    fake::s3.msPerRead = 100;                                        // a slow link: ~1 s for ten 1 KB chunks
+    t::ready();
+    std::set<std::string> seen;
+    fake::onNetRead = [&] { seen.insert(t::ledColour()); };
+    t::tap(t::A, 50);
+    CHECK(seen == (std::set<std::string>{"blue", "off"}));
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    fake::onNetRead = nullptr;
+    CHECK(t::ledSeen(600) == (std::set<std::string>{"blue"}));
+}
+
+TEST("download: a failed download ends the blink and shows the red error blink") {
+    t::onS3("04A1B2C3", std::string(2048, 'x'));
+    fake::s3.routes[t::url("04A1B2C3")].advertised = 9999;           // cut short
+    t::ready();
+    t::tap(t::A);
+    CHECK(t::ledSeen(600) == (std::set<std::string>{"red", "off"}));
+}
+
+// ======================================================================= volume knob: 0 = mute, 1 = max, linear between
+
+namespace v {
+
+// settle the knob at `mv` and return the gain the decoder ended up with
+float at(uint32_t mv) {
+    fake::adcMv[Pins::POT] = mv;
+    t::run(120);
+    return fake::audio.gain;
+}
+
+}
+
+TEST("volume: knob fully down is exactly mute") {
+    t::ready();
+    CHECK(v::at(0) == 0.0f);
+}
+
+TEST("volume: knob fully up is exactly full volume (1.0)") {
+    t::ready();
+    CHECK(v::at(3300) == 1.0f);
+}
+
+TEST("volume: ADC noise at the bottom still reads as mute, and saturation at the top still reads as full") {
+    t::ready();
+    for (uint32_t mv : {0u, 20u, 80u, 150u}) CHECK(v::at(mv) == 0.0f);
+    for (uint32_t mv : {3150u, 3200u, 3300u, 3600u}) CHECK(v::at(mv) == 1.0f);
+}
+
+TEST("volume: the middle of the knob is half volume") {
+    t::ready();
+    CHECK(fabsf(v::at(1650) - 0.5f) < 1e-4f);
+}
+
+TEST("volume: linear between mute and full, rising and falling, within the 0.01 hysteresis") {
+    t::ready();
+    float last = -1;
+    for (uint32_t mv = 150; mv <= 3150; mv += 50) {                  // turning up
+        const float g = v::at(mv), ideal = (mv - 150) / 3000.0f;
+        CHECK(fabsf(g - ideal) < 0.0101f);
+        CHECK(g >= last);
+        last = g;
+    }
+    for (uint32_t mv = 3150; mv >= 150; mv -= 50) {                  // and back down
+        const float g = v::at(mv), ideal = (mv - 150) / 3000.0f;
+        CHECK(fabsf(g - ideal) < 0.0101f);
+        CHECK(g <= last);
+        last = g;
+    }
+}
+
+TEST("volume: the very last bit of travel always lands on the end stops") {
+    t::ready();
+    v::at(3130);                                                     // 0.9933: less than the 0.01 hysteresis below full
+    CHECK(v::at(3150) == 1.0f);
+    v::at(170);                                                      // 0.0067: less than the hysteresis above mute
+    CHECK(v::at(150) == 0.0f);
+}
+
+TEST("volume: a steady knob does not hammer the decoder with gain updates") {
+    t::ready();
+    v::at(1650);
+    const int sets = fake::audio.gainSets;
+    for (int i = 0; i < 100; i++) { fake::adcMv[Pins::POT] = 1650 + (i % 2 ? 9 : -9); t::run(50); }
+    CHECK_EQ(fake::audio.gainSets, sets);
+}
+
+TEST("volume online: the knob position at power-up is applied before any card is dropped") {
+    t::knobMv = 3300;
+    t::ready();
+    t::run(120);
+    CHECK(fake::audio.gain == 1.0f);
+}
+
+TEST("volume offline: the knob position at power-up is applied before any card is dropped") {
+    t::knobMv = 0;
+    t::boot();
+    t::run(120);
+    CHECK(fake::audio.gain == 0.0f);                                 // knob down at power-up: silent, not the driver's default 0.5
+}
+
+TEST("volume: a knob turned to mute stays muted when the next track starts") {
+    t::onSd("04A1B2C3");
+    t::ready();
+    CHECK(v::at(0) == 0.0f);
+    t::tap(t::A);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    CHECK(fake::audio.gain == 0.0f);
+}
+
+TEST("volume: works with no Wi-Fi connection") {
+    t::boot();
+    CHECK(v::at(3300) == 1.0f);
+    CHECK(v::at(0) == 0.0f);
+    CHECK(fabsf(v::at(1650) - 0.5f) < 1e-4f);
+}
+
+TEST("volume: changing it mid-track takes effect at once without restarting the track") {
+    t::playingA();
+    v::at(3300);
+    CHECK(fake::audio.gain == 1.0f);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    CHECK(fabsf(v::at(825) - 0.225f) < 1e-4f);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
 }
 
 int main(int argc, char** argv) { return runAll(argc, argv); }

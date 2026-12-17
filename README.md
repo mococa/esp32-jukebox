@@ -114,13 +114,22 @@ placeholder), and `client.setInsecure()` in `downloadTrack()` should become `set
 
 ### Behaviour
 
-LED: **blue** online, **amber** Wi-Fi down, **blinking blue** downloading, **blinking red** error (SD missing, no
-Wi-Fi for a track that isn't cached, download failed, corrupt MP3; cleared by the next card that plays),
-**blinking magenta** Wi-Fi setup window open. The same card left on the reader does not restart the track.
+Tracks already on the SD card play with or without Wi-Fi; the network is only needed to fetch a card that
+isn't on the SD card yet.
+
+LED: **blue** online, **amber** Wi-Fi down, **blinking blue** downloading (for the whole transfer),
+**blinking red** error (SD missing, unknown card with no Wi-Fi, download failed, corrupt MP3; cleared by the next
+card that plays), **blinking magenta** Wi-Fi setup window open. The same card left on the reader does not restart
+the track. An unknown card while offline does not cut off the track that is playing.
+
+Volume knob: fully down is exactly mute (0), fully up is exactly full volume (1.0), linear in between. The
+bottom 150 mV and top 150 mV of the ADC range are dead zones that absorb noise and saturation so both ends are
+reachable (`POT_MUTE_MV` / `POT_FULL_MV` in `Config`; tune them from the `[HEALTH]` pot reading if your ADC differs).
 
 Setup button (`dacplayer`, `dac_cube`; the rocker on `microbit` acts like a held button): 1 press pauses/resumes,
-2 quick presses restart the current track from 0, holding 5 s forgets the saved Wi-Fi network and (re)opens the
-setup portal for 5 minutes. There is no power switch — unplug the USB-C cable to turn the unit off.
+2 quick presses restart the current track from 0, holding 5 s forgets the saved Wi-Fi network (SD file and the
+Wi-Fi driver's copy, so a reboot opens the portal too) and (re)opens the setup portal for 5 minutes; music keeps
+playing. There is no power switch — unplug the USB-C cable to turn the unit off.
 
 The setup portal is an open hotspot named `Jukebox-Setup`; joining it usually pops the phone/laptop's own
 "sign in to network" prompt automatically (a wildcard DNS server on the ESP32 makes that work). If it

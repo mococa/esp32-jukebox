@@ -9,6 +9,7 @@ struct Audio {
     long trackLoops = 1000000;           // how many loop() calls a track lasts
     long decodeLoops = 0;                // total loop() calls that actually decoded something
     float gain = -1;
+    int gainSets = 0;                    // SetGain() calls: a steady knob must not hammer the driver
     int channels = -1;
     int outputMode = -1;
 };

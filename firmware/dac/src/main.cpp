@@ -9,6 +9,7 @@
 // SD on its own SPI bus (HSPI) because the 5 V SD module's MISO buffer is never tri-stated and would
 // fight the RC522 (VSPI) on a shared bus. Both chip selects driven HIGH before either bus inits.
 #include <Arduino.h>
+#include <functional>
 #include <SPI.h>
 #include <SD.h>
 #include <MFRC522.h>
@@ -47,7 +48,9 @@ namespace Config {
     constexpr uint32_t WIFI_RETRY_MS = 30000;                // saved network retried this often
     constexpr uint32_t SETUP_WINDOW_MS = 5UL * 60 * 1000;    // Wi-Fi setup window after a hold
     constexpr uint32_t SETUP_HOLD_MS = 5000;                 // hold this long: forget Wi-Fi, reopen window
-    constexpr float MAX_VOLUME = 0.85f;
+    constexpr float MAX_VOLUME = 1.0f;                       // gain with the knob fully up: 1.0 = unity
+    constexpr uint32_t POT_MUTE_MV = 150;                    // knob at or below this: exactly 0 (the ESP32 ADC is unreliable under ~150 mV)
+    constexpr uint32_t POT_FULL_MV = 3150;                   // knob at or above this: exactly MAX_VOLUME (symmetric dead zone; the ADC saturates near the top)
     constexpr char S3_BASE_URL[] = "https://YOUR_BUCKET.s3.YOUR_REGION.amazonaws.com";
     constexpr char MUSIC_DIRECTORY[] = "/music";
     constexpr char CONFIG_DIRECTORY[] = "/config";
@@ -55,6 +58,14 @@ namespace Config {
 #ifdef SIM_BUILD
     constexpr char SIM_SSID[] = "Wokwi-GUEST";
 #endif
+}
+
+// Knob voltage -> gain: <= POT_MUTE_MV is exactly 0 (mute), >= POT_FULL_MV is exactly MAX_VOLUME, linear in
+// between. The dead zones swallow ADC noise at the bottom and saturation at the top, so both ends are reachable.
+float volumeForKnob(uint32_t mv) {
+    if (mv <= Config::POT_MUTE_MV) return 0.0f;
+    if (mv >= Config::POT_FULL_MV) return Config::MAX_VOLUME;
+    return Config::MAX_VOLUME * (float)(mv - Config::POT_MUTE_MV) / (float)(Config::POT_FULL_MV - Config::POT_MUTE_MV);
 }
 
 // ───────────────────────── status LED ─────────────────────────
@@ -112,9 +123,10 @@ public:
         ssid.trim(); password.trim();
         return !ssid.isEmpty();
     }
+    bool forgetWiFiCredentials() { return SD.remove(Config::WIFI_FILE); }
 
-    // streams `url` to <track>.part, renames on success
-    bool download(const String& uid, WiFiClientSecure& client, const String& url) {
+    // streams `url` to <track>.part, renames on success; `tick` runs on every pass of the transfer loop
+    bool download(const String& uid, WiFiClientSecure& client, const String& url, const std::function<void()>& tick) {
         HTTPClient http;
         String dest = trackPath(uid), tmp = dest + ".part";
         SD.remove(tmp.c_str());
@@ -128,6 +140,7 @@ public:
         if (!out) { http.end(); return false; }
         uint8_t buf[1024]; size_t total = 0; uint32_t lastData = millis(); bool ok = true;
         while (http.connected() || stream->available()) {
+            tick();
             size_t avail = stream->available();
             if (!avail) { if (millis() - lastData > 20000) { ok = false; break; } delay(1); continue; }
             size_t n = stream->readBytes(buf, avail < sizeof buf ? avail : sizeof buf);
@@ -298,9 +311,11 @@ public:
         else connect();
     }
 
-    // Hold: drop the link, keep it down until new credentials are saved, reopen the window.
+    // Hold: forget the saved network (SD file + the driver's own copy), keep the link down until new
+    // credentials are saved, and reopen the window.
     void forgetAndOpen() {
-        WiFi.disconnect();
+        WiFi.disconnect(false, true);
+        storage.forgetWiFiCredentials();
         linked = false;
         autoConnect = false;
         openPortal();
@@ -416,7 +431,7 @@ bool downloadTrack(const String& uid) {
     led.set(Status::DOWNLOADING); led.loop();
     WiFiClientSecure client;
     client.setInsecure();                           // DEVELOPMENT ONLY: use setCACert(AmazonRootCA1) for production
-    bool ok = storage.download(uid, client, String(Config::S3_BASE_URL) + "/" + uid + ".mp3");
+    bool ok = storage.download(uid, client, String(Config::S3_BASE_URL) + "/" + uid + ".mp3", [] { led.loop(); });   // keeps the blue blink alive for the whole transfer
     client.stop();
     return ok;
 }
@@ -495,9 +510,9 @@ void loop() {
 
     if (millis() - lastVolumeUpdate >= 50) {
         lastVolumeUpdate = millis();
-        float v = analogReadMilliVolts(Pins::POT) / 3300.0f * Config::MAX_VOLUME;
-        if (v > Config::MAX_VOLUME) v = Config::MAX_VOLUME;
-        if (fabsf(v - previousVolume) > 0.01f) { previousVolume = v; audio.setVolume(v); }
+        const float v = volumeForKnob(analogReadMilliVolts(Pins::POT));
+        const bool atEnd = v <= 0.0f || v >= Config::MAX_VOLUME;     // the ends always apply: 'mute' must be exactly 0
+        if (v != previousVolume && (atEnd || fabsf(v - previousVolume) > 0.01f)) { previousVolume = v; audio.setVolume(v); }
     }
 
     String uid;
