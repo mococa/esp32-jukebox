@@ -86,11 +86,14 @@ not a tested rule.)
 
 ## Playing
 
-- **Drop a card** on the slope. The story starts.
+- **Drop a card** on the slope. The story starts from the beginning. A story that is not on the memory card yet is
+  downloaded first.
 - **Leave the card there.** It will not start over.
-- **Lift the card for half a second and drop it again** to start the story from the beginning.
-- **Drop a different card** to switch: the old story stops and the new one starts.
+- **Drop the same card again while its story is playing (or paused)** and nothing happens. To pause or resume, use the
+  button. To restart, press the button twice.
+- **Drop a different card** to switch: the old story stops and the new one starts from the beginning.
 - **When a story ends** it simply stops. Lift and drop the card to hear it again.
+- If a download fails, lift the card and drop it again to try again.
 
 ## The button
 
@@ -177,10 +180,11 @@ Good to know:
 You don't need Wi-Fi to listen:
 
 - Stories already on the memory card play normally. The light is amber, which is fine.
-- If the Wi-Fi drops while a story is playing, the story keeps playing. The jukebox tries to reconnect by itself about
-  every 30 seconds.
-- A card with **no story on the memory card yet** can't be downloaded without Wi-Fi: the light blinks red for 3 seconds. A
-  story that is already playing is not interrupted. When Wi-Fi is back, lift the card and drop it again.
+- If the Wi-Fi drops while a story is playing, the story keeps playing. The jukebox's Wi-Fi reconnects by itself in the
+  background, and the light turns green for a moment and then blue when it is back.
+- A card with **no story on the memory card yet** needs the Wi-Fi. If it is down, the jukebox tries once more to connect
+  and waits up to 10 seconds. If it does not come back, the light blinks red for 3 seconds. A story that is already
+  playing is not interrupted. When Wi-Fi is back, lift the card and drop it again.
 
 ## Troubleshooting
 
@@ -191,7 +195,7 @@ You don't need Wi-Fi to listen:
 | Light stays amber | It isn't on Wi-Fi. Is the router on? Was the password changed? Hold the button for 5 to 7 seconds (magenta light), let go, and enter the details again. |
 | Magenta blinking and I didn't ask for it | There is no saved Wi-Fi (new jukebox, or the button was held). Set it up, or ignore it if you only use the memory card. |
 | A card does nothing, no light change | Move it to the middle of the slope, flat. Cards read best near the front of the slope. If it still does nothing, the card reader may not be wired correctly. |
-| Card plays once but not a second time | Lift it away for half a second before dropping it again. |
+| Nothing happens when I drop the card that is already playing | That is on purpose: the same card does nothing while its story plays or is paused. Press the button to pause or resume, press it twice to restart, or wait for the story to end and drop the card again. |
 | Download keeps failing | In the serial monitor, `HTTP 403` means the story library doesn't allow downloads, `HTTP 404` means there is no file with that exact name, `HTTP -1` means it couldn't reach the library. |
 | Volume never gets to silence, or never gets loud enough | Whoever built the jukebox can adjust the knob's range; see the README. |
 | Wi-Fi setup page won't open | It only opens with no saved network, or when you hold the button for 5 to 7 seconds and then let go, and it closes after 5 minutes. |
@@ -200,7 +204,9 @@ You don't need Wi-Fi to listen:
 ## Good to know
 
 - **Downloading blocks the jukebox.** While a story downloads (usually a few seconds, up to 20 if the connection is
-  slow), the button and the card reader don't respond. The light keeps breathing so you know it's working.
+  slow), the button and the card reader don't respond. The light keeps breathing so you know it's working. If the Wi-Fi
+  is down when you drop a new card, the jukebox first waits up to 10 seconds for it to come back (the light stays amber;
+  a story that is already playing keeps playing) before it gives up with the red blink.
 - **One card, one story.** There are no playlists and no queue.
 - **Wiping is permanent.** Holding the button 10 seconds and letting go deletes every story and the saved Wi-Fi from the
   memory card. Nothing is kept aside. See [The button](#the-button).

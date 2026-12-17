@@ -328,12 +328,10 @@ TEST("wifi: losing the link turns the LED amber again, getting it back turns it 
     CHECK_EQ(t::ledColour(), "blue");
 }
 
-TEST("wifi: a dropped link is retried every 30 s") {
+TEST("wifi: the firmware sends no reconnect attempts of its own — only the one at power-up") {
     t::boot();
-    t::run(29000);
-    CHECK_EQ(fake::wifi.begins.size(), 1u);
-    t::run(2000);
-    CHECK_EQ(fake::wifi.begins.size(), 2u);
+    t::run(5 * 60 * 1000);
+    CHECK_EQ(fake::wifi.begins.size(), 1u);                          // the driver reconnects by itself; we only watch the status
 }
 
 TEST("wifi: no saved network opens the setup hotspot at once and blinks magenta") {
@@ -540,9 +538,11 @@ TEST("s3: an unknown card is downloaded from <bucket>/<UID>.mp3, cached on the S
 }
 
 TEST("s3: the second time the card is dropped the cached file plays, even with S3 gone") {
+    fake::audio.trackLoops = 400;                                    // the first play ends, so the card is allowed to play again
     t::onS3("04A1B2C3");
     t::ready();
     t::tap(t::A);
+    t::run(600);
     fake::s3.routes.clear();
     t::lift();
     t::tap(t::A);
@@ -1074,15 +1074,189 @@ TEST("wifi drops mid-track: the music carries on, LED goes amber, and blue again
     CHECK_EQ(t::ledColour(), "blue");
 }
 
-TEST("wifi down for minutes mid-track: reconnect attempts never interrupt the music") {
+TEST("wifi down for minutes mid-track: the music is never interrupted, and we send no reconnect attempts of our own") {
     t::playingA();
     fake::wifi.link = false;
     const size_t attempts = fake::wifi.begins.size();
     const long before = fake::audio.decodeLoops;
     t::run(65000);
-    CHECK(fake::wifi.begins.size() >= attempts + 2);
+    CHECK_EQ(fake::wifi.begins.size(), attempts);                    // reconnecting is the driver's job
     CHECK(fake::audio.decodeLoops > before + 60000);
     CHECK_EQ(fake::audio.plays.size(), 1u);
+}
+
+// ---- the link is the driver's business; a card that needs it waits a moment
+
+TEST("wifi: an unknown card offline starts one fresh attempt, waits 10 s keeping the LED amber, then gives up with the red blink") {
+    t::boot();
+    t::run(300);
+    const size_t attempts = fake::wifi.begins.size();
+    std::set<std::string> waiting;
+    fake::wifi.onStatus = [&] { waiting.insert(t::ledColour()); };
+    const uint32_t before = fake::now;
+    fake::placeCard(t::A);
+    t::run(1);                                                       // the card is handled inside this one loop pass
+    fake::wifi.onStatus = nullptr;
+
+    const uint32_t waited = fake::now - before;
+    CHECK(waited >= 10000 && waited < 10100);
+    CHECK_EQ(fake::wifi.begins.size(), attempts + 1);                // one fresh attempt, not a stream of them
+    CHECK(waiting == (std::set<std::string>{"amber"}));
+    CHECK_HAS(Serial.out, "[JUKEBOX] No Wi-Fi, cannot download.");
+    CHECK(fake::s3.requests.empty());
+    CHECK(t::ledSeen(600) == (std::set<std::string>{"red", "off"}));
+}
+
+TEST("wifi: if the link comes back during that wait the story downloads, plays, and the LED flashes green") {
+    t::onS3("04A1B2C3");
+    t::boot();
+    t::run(300);
+    fake::wifi.linkAt = fake::now + 4000;                            // the router returns 4 s from now
+    const uint32_t before = fake::now;
+    fake::placeCard(t::A);
+    t::run(1);
+
+    const uint32_t waited = fake::now - before;
+    CHECK(waited >= 4000 && waited < 4200);                          // it did not sit out the whole 10 s
+    CHECK_EQ(fake::s3.requests.size(), 1u);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    CHECK(Serial.out.find("[WIFI] online") < Serial.out.find("[DOWNLOAD] Saved"));    // the link-up is noticed when it happens, not after the download
+    t::run(20);                                                      // the next loop pass: the download is over, the green flash shows
+    CHECK_EQ(t::ledColour(), "green");
+    t::run(Config::LED_CONNECTED_MS);
+    CHECK_EQ(t::ledColour(), "blue");
+}
+
+TEST("wifi: with no saved network a new card fails at once — there is nothing to wait for") {
+    t::boot(false);
+    t::run(300);
+    const uint32_t before = fake::now;
+    fake::placeCard(t::A);
+    t::run(1);
+    CHECK(fake::now - before < 100);
+    CHECK(fake::wifi.begins.empty());
+    CHECK_HAS(Serial.out, "[JUKEBOX] No Wi-Fi, cannot download.");
+}
+
+TEST("wifi: right after forgetting the network a new card fails at once") {
+    t::ready();
+    holdFor(6000);
+    t::run(100);
+    const size_t attempts = fake::wifi.begins.size();
+    const uint32_t before = fake::now;
+    fake::placeCard(t::A);
+    t::run(1);
+    CHECK(fake::now - before < 100);
+    CHECK_EQ(fake::wifi.begins.size(), attempts);
+}
+
+TEST("wifi: when connected a new card downloads at once, with no fresh attempt") {
+    t::onS3("04A1B2C3");
+    t::ready();
+    const size_t attempts = fake::wifi.begins.size();
+    const uint32_t before = fake::now;
+    fake::placeCard(t::A);
+    t::run(1);
+    CHECK(fake::now - before < 100);
+    CHECK_EQ(fake::wifi.begins.size(), attempts);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+}
+
+TEST("wifi: a track already on the SD card never waits for the network, even offline") {
+    t::onSd("04A1B2C3");
+    t::boot();
+    t::run(300);
+    const uint32_t before = fake::now;
+    fake::placeCard(t::A);
+    t::run(1);
+    CHECK(fake::now - before < 100);
+    CHECK_EQ(fake::wifi.begins.size(), 1u);                          // only the one from power-up
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+}
+
+TEST("wifi: while a new card waits for the link, the track that is playing keeps playing") {
+    t::onSd("04A1B2C3");
+    t::boot();
+    t::run(300);
+    t::tap(t::A);
+    t::lift();
+    const long before = fake::audio.decodeLoops;
+    t::tap(t::B, 1);
+    CHECK(fake::audio.decodeLoops - before >= 9900);                 // the decoder was fed through all 10 s of the wait
+    CHECK(t::eventIndex("audio.stop") == (size_t)-1);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+}
+
+// ---- the same card again
+
+TEST("same card: dropping the card whose track is playing does nothing — no restart, no new track") {
+    fake::audio.trackLoops = 3000;                                   // a 3 s track
+    t::playingA();
+    t::run(900);
+    t::lift();
+    t::tap(t::A);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    CHECK_HAS(Serial.out, "[JUKEBOX] card 04A1B2C3 is already playing");
+    CHECK_LACKS(Serial.out, "[AUDIO] Finished.");
+    t::run(1400);                                                    // ~3.1 s after it started: still on its original schedule
+    CHECK_HAS(Serial.out, "[AUDIO] Finished.");                      // a restart would have run until ~4.9 s
+}
+
+TEST("same card: dropped again while its track is paused, it stays paused") {
+    t::playingA();
+    t::run(300);
+    t::click();
+    t::run(1300);
+    CHECK_HAS(Serial.out, "[AUDIO] pause");
+    t::lift();
+    t::tap(t::A);
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    const long frozen = fake::audio.decodeLoops;
+    t::run(500);
+    CHECK_EQ(fake::audio.decodeLoops, frozen);
+}
+
+TEST("same card: a different card plays from the start, and the first card plays from the start again after it") {
+    t::onSd("04112233");
+    t::playingA();
+    t::lift();
+    t::tap(t::B);
+    t::lift();
+    t::tap(t::A);
+    const std::vector<std::string> want{"/music/04A1B2C3.mp3", "/music/04112233.mp3", "/music/04A1B2C3.mp3"};
+    CHECK(fake::audio.plays == want);
+}
+
+TEST("same card: once its track has ended, dropping it plays it again") {
+    fake::audio.trackLoops = 400;
+    t::playingA();
+    t::run(600);
+    CHECK_HAS(Serial.out, "[AUDIO] Finished.");
+    t::lift();
+    t::tap(t::A);
+    CHECK_EQ(fake::audio.plays.size(), 2u);
+    CHECK_LACKS(Serial.out, "already playing");
+}
+
+TEST("same card: a new card whose download fails silences the track — the first card then plays again") {
+    t::playingA();
+    t::lift();
+    t::tap(t::B);                                                    // unknown, S3 has nothing: 404, and the music was stopped for it
+    CHECK_HAS(Serial.out, "[DOWNLOAD] HTTP 404");
+    CHECK(t::eventIndex("audio.stop") != (size_t)-1);
+    t::lift();
+    t::tap(t::A);
+    CHECK_EQ(fake::audio.plays.size(), 2u);                          // A is not "already playing": it was cut off
+    CHECK_LACKS(Serial.out, "already playing");
+}
+
+TEST("same card: a failed download is tried again when the card is lifted and dropped again") {
+    t::ready();
+    t::tap(t::A);
+    CHECK_EQ(fake::s3.requests.size(), 1u);
+    t::lift();
+    t::tap(t::A);
+    CHECK_EQ(fake::s3.requests.size(), 2u);
 }
 
 TEST("offline: an unknown card is reported by the red blink, plays nothing and touches no network") {

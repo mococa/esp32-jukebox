@@ -115,7 +115,10 @@ placeholder), and `client.setInsecure()` in `downloadTrack()` should become `set
 ### Behaviour
 
 Tracks already on the SD card play with or without Wi-Fi; the network is only needed to fetch a card that
-isn't on the SD card yet.
+isn't on the SD card yet. The Wi-Fi driver reconnects by itself after a drop; the firmware only starts the connection
+at power-up and after a network is saved, and reads the driver's status flag (no network traffic). A card that needs a
+download while the link is down starts one fresh attempt and waits up to `WIFI_WAIT_MS` (10 s), keeping the music
+and the LED alive, before the red blink. The card whose track is playing or paused is ignored when dropped again.
 
 LED: each signal is a colour plus a rhythm (`LedColour` / `LedRhythm` in the firmware). The most urgent one wins.
 

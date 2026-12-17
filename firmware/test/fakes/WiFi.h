@@ -26,6 +26,8 @@ struct Wifi {
     std::vector<std::pair<std::string, std::string>> begins;     // WiFi.begin(ssid, pass) calls
     int disconnects = 0;
     int erased = 0;                 // disconnect(..., eraseap = true): the driver's own saved copy wiped
+    uint32_t linkAt = 0;            // when non-zero: the link comes up by itself once the clock reaches this
+    std::function<void()> onStatus; // runs on every WiFi.status() call
 };
 inline Wifi wifi;
 inline std::function<void()> onNetRead;      // runs on every read from a network stream
@@ -69,7 +71,15 @@ public:
         return WL_DISCONNECTED;
     }
     bool disconnect(bool = false, bool eraseap = false) { fake::wifi.disconnects++; if (eraseap) fake::wifi.erased++; fake::wifi.link = false; return true; }
-    wl_status_t status() { return fake::wifi.link ? WL_CONNECTED : WL_DISCONNECTED; }
+    wl_status_t status() {
+        if (fake::wifi.onStatus) {
+            fake::wifi.onStatus();                   // lets a test watch what the firmware does while it waits on the link
+        }
+        if (fake::wifi.linkAt && fake::now >= fake::wifi.linkAt) {
+            fake::wifi.link = true;                  // the router "comes back" at this moment
+        }
+        return fake::wifi.link ? WL_CONNECTED : WL_DISCONNECTED;
+    }
     IPAddress localIP() { return IPAddress(192, 168, 1, 50); }
 };
 

@@ -3,8 +3,9 @@
 // tracks are fetched from a public S3 bucket over Wi-Fi, saved to the SD card, then played — the SD card
 // is a cache keyed by card UID, not a source of truth you load by hand.
 //
-// Setup button to GND: 1 press = pause/resume, 2 quick presses = restart the current track from 0,
-// hold 5 s = forget Wi-Fi and open the setup window (5 min). No rocker, no power switch — unplug USB-C.
+// Setup button to GND: 1 press = pause/resume, 2 quick presses = restart the current track from 0.
+// Hold it and let go: after 5-7 s = forget Wi-Fi and open the setup window (5 min), after 7-10 s = nothing,
+// after 10 s+ = wipe the stories and settings off the SD card. No power switch — unplug USB-C.
 //
 // SD on its own SPI bus (HSPI) because the 5 V SD module's MISO buffer is never tri-stated and would
 // fight the RC522 (VSPI) on a shared bus. Both chip selects driven HIGH before either bus inits.
@@ -46,7 +47,7 @@ namespace Pins {
 
 namespace Config {
     constexpr char AP_NAME[] = "Jukebox-Setup";
-    constexpr uint32_t WIFI_RETRY_MS = 30000;                // saved network retried this often
+    constexpr uint32_t WIFI_WAIT_MS = 10000;                 // a card that needs the network waits this long for the link to come back
     constexpr uint32_t SETUP_WINDOW_MS = 5UL * 60 * 1000;    // Wi-Fi setup window after a hold
     constexpr uint32_t SETUP_HOLD_MS = 5000;                 // held this long (and released before CANCEL): forget Wi-Fi, open the setup window
     constexpr uint32_t SETUP_CANCEL_MS = 7000;               // held past this: a warning; releasing cancels, nothing happens
@@ -73,8 +74,12 @@ namespace Config {
 // Knob voltage -> gain: <= POT_MUTE_MV is exactly 0 (mute), >= POT_FULL_MV is exactly MAX_VOLUME, linear in
 // between. The dead zones swallow ADC noise at the bottom and saturation at the top, so both ends are reachable.
 float volumeForKnob(uint32_t mv) {
-    if (mv <= Config::POT_MUTE_MV) return 0.0f;
-    if (mv >= Config::POT_FULL_MV) return Config::MAX_VOLUME;
+    if (mv <= Config::POT_MUTE_MV) {
+        return 0.0f;
+    }
+    if (mv >= Config::POT_FULL_MV) {
+        return Config::MAX_VOLUME;
+    }
     return Config::MAX_VOLUME * (float)(mv - Config::POT_MUTE_MV) / (float)(Config::POT_FULL_MV - Config::POT_MUTE_MV);
 }
 
@@ -99,20 +104,26 @@ enum class LedRhythm { Steady, SlowBlink, Blink, QuickBlink };
 struct LedPattern {
     LedColour colour;
     LedRhythm rhythm;
-    bool operator==(const LedPattern& o) const { return colour == o.colour && rhythm == o.rhythm; }
+
+    bool operator==(const LedPattern& other) const {
+        return colour == other.colour && rhythm == other.rhythm;
+    }
 };
 
 // Brightness 0..1, `elapsed` ms after a pattern started. Every pattern starts lit. The blinks are hard on/off at
 // 50 % duty; SlowBlink breathes: brightness ramps linearly down to dark and back up.
 float ledBrightness(LedRhythm rhythm, uint32_t elapsed) {
     switch (rhythm) {
-        case LedRhythm::Steady:     return 1.0f;
+        case LedRhythm::Steady:
+            return 1.0f;
         case LedRhythm::SlowBlink: {
             const float phase = (float)(elapsed % Config::LED_SLOW_MS) / (float)Config::LED_SLOW_MS;
             return fabsf(2.0f * phase - 1.0f);
         }
-        case LedRhythm::Blink:      return (elapsed % Config::LED_BLINK_MS) < Config::LED_BLINK_MS / 2 ? 1.0f : 0.0f;
-        case LedRhythm::QuickBlink: return (elapsed % Config::LED_QUICK_MS) < Config::LED_QUICK_MS / 2 ? 1.0f : 0.0f;
+        case LedRhythm::Blink:
+            return (elapsed % Config::LED_BLINK_MS) < Config::LED_BLINK_MS / 2 ? 1.0f : 0.0f;
+        case LedRhythm::QuickBlink:
+            return (elapsed % Config::LED_QUICK_MS) < Config::LED_QUICK_MS / 2 ? 1.0f : 0.0f;
     }
     return 1.0f;
 }
@@ -120,19 +131,31 @@ float ledBrightness(LedRhythm rhythm, uint32_t elapsed) {
 // PWM duty 0..255 for a brightness. The eye perceives roughly duty^(1/2.2), so the duty is gamma-corrected:
 // equal steps of brightness then look like equal steps of light.
 uint8_t ledDuty(float brightness) {
-    if (brightness <= 0.0f) return 0;
-    if (brightness >= 1.0f) return 255;
+    if (brightness <= 0.0f) {
+        return 0;
+    }
+    if (brightness >= 1.0f) {
+        return 255;
+    }
     return (uint8_t)(255.0f * powf(brightness, Config::LED_GAMMA) + 0.5f);
 }
 
 class StatusLed {
     // LEDC channels, one per colour (Arduino-ESP32 core 2.x API; core 3 renames these to ledcAttach/ledcWrite(pin))
-    static constexpr uint8_t CHANNEL_R = 0, CHANNEL_G = 1, CHANNEL_B = 2;
+    static constexpr uint8_t CHANNEL_R = 0;
+    static constexpr uint8_t CHANNEL_G = 1;
+    static constexpr uint8_t CHANNEL_B = 2;
 
-    bool wifiUp = false, downloading = false, setup = false, fatal = false, wiping = false;
+    bool wifiUp = false;
+    bool downloading = false;
+    bool setup = false;
+    bool fatal = false;
+    bool wiping = false;
     HoldStage hold = HoldStage::None;
-    bool errorOn = false, connectedOn = false;
-    uint32_t errorUntil = 0, connectedUntil = 0;
+    bool errorOn = false;
+    bool connectedOn = false;
+    uint32_t errorUntil = 0;
+    uint32_t connectedUntil = 0;
 
     LedPattern shown{ LedColour::Off, LedRhythm::Steady };
     uint32_t shownSince = 0;
@@ -140,26 +163,47 @@ class StatusLed {
     int writtenDuty = -1;                              // -1: nothing written yet; later writes only on change
 
     LedPattern pattern(uint32_t now) {
-        if (errorOn && (int32_t)(now - errorUntil) >= 0) errorOn = false;                // the flash is over
-        if (connectedOn && (int32_t)(now - connectedUntil) >= 0) connectedOn = false;
-        if (wiping)                      return { LedColour::Red, LedRhythm::Steady };
-        if (hold == HoldStage::SetupWifi) return { LedColour::Magenta, LedRhythm::Steady };
-        if (hold == HoldStage::Cancel)    return { LedColour::Red, LedRhythm::SlowBlink };
-        if (hold == HoldStage::Wipe)      return { LedColour::Red, LedRhythm::QuickBlink };
-        if (fatal || errorOn) return { LedColour::Red, LedRhythm::QuickBlink };
-        if (downloading)      return { LedColour::Blue, LedRhythm::SlowBlink };
-        if (connectedOn)      return { LedColour::Green, LedRhythm::Steady };
-        if (setup)            return { LedColour::Magenta, LedRhythm::Blink };
+        if (errorOn && (int32_t)(now - errorUntil) >= 0) {
+            errorOn = false;                           // the flash is over
+        }
+        if (connectedOn && (int32_t)(now - connectedUntil) >= 0) {
+            connectedOn = false;
+        }
+
+        if (wiping) {
+            return { LedColour::Red, LedRhythm::Steady };
+        }
+        if (hold == HoldStage::SetupWifi) {
+            return { LedColour::Magenta, LedRhythm::Steady };
+        }
+        if (hold == HoldStage::Cancel) {
+            return { LedColour::Red, LedRhythm::SlowBlink };
+        }
+        if (hold == HoldStage::Wipe) {
+            return { LedColour::Red, LedRhythm::QuickBlink };
+        }
+        if (fatal || errorOn) {
+            return { LedColour::Red, LedRhythm::QuickBlink };
+        }
+        if (downloading) {
+            return { LedColour::Blue, LedRhythm::SlowBlink };
+        }
+        if (connectedOn) {
+            return { LedColour::Green, LedRhythm::Steady };
+        }
+        if (setup) {
+            return { LedColour::Magenta, LedRhythm::Blink };
+        }
         return { wifiUp ? LedColour::Blue : LedColour::Amber, LedRhythm::Steady };
     }
 
-    void write(LedColour c, uint8_t duty) {
-        const bool r = c == LedColour::Red || c == LedColour::Amber || c == LedColour::Magenta;
-        const bool g = c == LedColour::Amber || c == LedColour::Green;
-        const bool b = c == LedColour::Blue || c == LedColour::Magenta;
-        ledcWrite(CHANNEL_R, r ? duty : 0);
-        ledcWrite(CHANNEL_G, g ? duty : 0);
-        ledcWrite(CHANNEL_B, b ? duty : 0);
+    void write(LedColour colour, uint8_t duty) {
+        const bool red = colour == LedColour::Red || colour == LedColour::Amber || colour == LedColour::Magenta;
+        const bool green = colour == LedColour::Amber || colour == LedColour::Green;
+        const bool blue = colour == LedColour::Blue || colour == LedColour::Magenta;
+        ledcWrite(CHANNEL_R, red ? duty : 0);
+        ledcWrite(CHANNEL_G, green ? duty : 0);
+        ledcWrite(CHANNEL_B, blue ? duty : 0);
     }
 
 public:
@@ -172,20 +216,38 @@ public:
         write(LedColour::Off, 0);
     }
 
-    void setWifi(bool up) { wifiUp = up; if (!up) connectedOn = false; }     // losing the link cancels the "connected" flash
+    void setWifi(bool up) {
+        wifiUp = up;
+        if (!up) {
+            connectedOn = false;                       // losing the link cancels the "connected" flash
+        }
+    }
+
     void setDownloading(bool on) { downloading = on; }
     void setSetup(bool on) { setup = on; }
-    void flashConnected(uint32_t ms = Config::LED_CONNECTED_MS) { connectedOn = true; connectedUntil = millis() + ms; }
-    void flashError(uint32_t ms = Config::LED_ERROR_MS) { errorOn = true; errorUntil = millis() + ms; }
-    void clearError() { errorOn = false; }
-    void setFatal() { fatal = true; }                  // nothing recovers from this: it never expires
-    void setHold(HoldStage s) { hold = s; }
+    void setHold(HoldStage stage) { hold = stage; }
     void setWiping(bool on) { wiping = on; }
+    void setFatal() { fatal = true; }                  // nothing recovers from this: it never expires
+    void clearError() { errorOn = false; }
+
+    void flashConnected(uint32_t ms = Config::LED_CONNECTED_MS) {
+        connectedOn = true;
+        connectedUntil = millis() + ms;
+    }
+
+    void flashError(uint32_t ms = Config::LED_ERROR_MS) {
+        errorOn = true;
+        errorUntil = millis() + ms;
+    }
 
     void loop() {
         const uint32_t now = millis();
         const LedPattern wanted = pattern(now);
-        if (!(wanted == shown)) { shown = wanted; shownSince = now; }       // a new pattern starts from its lit frame
+        if (!(wanted == shown)) {
+            shown = wanted;                            // a new pattern starts from its lit frame
+            shownSince = now;
+        }
+
         const uint8_t duty = ledDuty(ledBrightness(shown.rhythm, now - shownSince));
         if (shown.colour != writtenColour || duty != writtenDuty) {
             write(shown.colour, duty);
@@ -198,31 +260,48 @@ public:
 // ───────────────────────── storage (SD on HSPI) ─────────────────────────
 class Storage {
     SPIClass hspi{ HSPI };
+
 public:
     bool begin() {
         hspi.begin(Pins::SD_SCK, Pins::SD_MISO, Pins::SD_MOSI, Pins::SD_CS);
-        if (!SD.begin(Pins::SD_CS, hspi, 4000000)) { Serial.println("[SD] Mount failed!"); return false; }
+        if (!SD.begin(Pins::SD_CS, hspi, 4000000)) {
+            Serial.println("[SD] Mount failed!");
+            return false;
+        }
         Serial.println("[SD] Mounted.");
-        SD.mkdir(Config::MUSIC_DIRECTORY); SD.mkdir(Config::CONFIG_DIRECTORY);
+        SD.mkdir(Config::MUSIC_DIRECTORY);
+        SD.mkdir(Config::CONFIG_DIRECTORY);
         return true;
     }
+
     bool mounted() { return SD.cardType() != CARD_NONE; }
     String trackPath(const String& uid) { return String(Config::MUSIC_DIRECTORY) + "/" + uid + ".mp3"; }
     bool trackExists(const String& uid) { return SD.exists(trackPath(uid).c_str()); }
 
     bool saveWiFiCredentials(const String& ssid, const String& password) {
         File f = SD.open(Config::WIFI_FILE, FILE_WRITE);
-        if (!f) return false;
-        f.println(ssid); f.println(password); f.close();
+        if (!f) {
+            return false;
+        }
+        f.println(ssid);
+        f.println(password);
+        f.close();
         return true;
     }
+
     bool loadWiFiCredentials(String& ssid, String& password) {
         File f = SD.open(Config::WIFI_FILE, FILE_READ);
-        if (!f) return false;
-        ssid = f.readStringUntil('\n'); password = f.readStringUntil('\n'); f.close();
-        ssid.trim(); password.trim();
+        if (!f) {
+            return false;
+        }
+        ssid = f.readStringUntil('\n');
+        password = f.readStringUntil('\n');
+        f.close();
+        ssid.trim();
+        password.trim();
         return !ssid.isEmpty();
     }
+
     bool forgetWiFiCredentials() { return SD.remove(Config::WIFI_FILE); }
 
     // Deletes every file directly inside `dir` (the folder stays). Names are collected first because deleting while
@@ -230,18 +309,31 @@ public:
     size_t clearDirectory(const char* dir, const std::function<void()>& tick) {
         std::vector<String> paths;
         File d = SD.open(dir);
-        if (!d || !d.isDirectory()) return 0;
+        if (!d || !d.isDirectory()) {
+            return 0;
+        }
         for (File f = d.openNextFile(); f; f = d.openNextFile()) {
-            if (f.isDirectory()) continue;
+            if (f.isDirectory()) {
+                continue;
+            }
             String p = f.name();
-            if (!p.startsWith("/")) p = String(dir) + "/" + p;      // core 2.x returns the bare name, some versions the full path
+            if (!p.startsWith("/")) {
+                p = String(dir) + "/" + p;             // core 2.x returns the bare name, some versions the full path
+            }
             paths.push_back(p);
         }
         d.close();
+
         size_t removed = 0;
-        for (const String& p : paths) { tick(); if (SD.remove(p.c_str())) removed++; }
+        for (const String& p : paths) {
+            tick();
+            if (SD.remove(p.c_str())) {
+                removed++;
+            }
+        }
         return removed;
     }
+
     // Factory reset of the card: every story in /music and everything in /config (the saved Wi-Fi).
     size_t wipe(const std::function<void()>& tick) {
         return clearDirectory(Config::MUSIC_DIRECTORY, tick) + clearDirectory(Config::CONFIG_DIRECTORY, tick);
@@ -250,30 +342,71 @@ public:
     // streams `url` to <track>.part, renames on success; `tick` runs on every pass of the transfer loop
     bool download(const String& uid, WiFiClientSecure& client, const String& url, const std::function<void()>& tick) {
         HTTPClient http;
-        String dest = trackPath(uid), tmp = dest + ".part";
+        String dest = trackPath(uid);
+        String tmp = dest + ".part";
         SD.remove(tmp.c_str());
-        if (!http.begin(client, url)) return false;
+
+        if (!http.begin(client, url)) {
+            return false;
+        }
         http.setTimeout(15000);
+
         int code = http.GET();
-        if (code != HTTP_CODE_OK) { Serial.printf("[DOWNLOAD] HTTP %d\n", code); http.end(); return false; }
+        if (code != HTTP_CODE_OK) {
+            Serial.printf("[DOWNLOAD] HTTP %d\n", code);
+            http.end();
+            return false;
+        }
+
         int expected = http.getSize();
         WiFiClient* stream = http.getStreamPtr();
         File out = SD.open(tmp.c_str(), FILE_WRITE);
-        if (!out) { http.end(); return false; }
-        uint8_t buf[1024]; size_t total = 0; uint32_t lastData = millis(); bool ok = true;
+        if (!out) {
+            http.end();
+            return false;
+        }
+
+        uint8_t buf[1024];
+        size_t total = 0;
+        uint32_t lastData = millis();
+        bool ok = true;
+
         while (http.connected() || stream->available()) {
             tick();
+
             size_t avail = stream->available();
-            if (!avail) { if (millis() - lastData > 20000) { ok = false; break; } delay(1); continue; }
+            if (!avail) {
+                if (millis() - lastData > 20000) {
+                    ok = false;
+                    break;
+                }
+                delay(1);
+                continue;
+            }
+
             size_t n = stream->readBytes(buf, avail < sizeof buf ? avail : sizeof buf);
-            if (out.write(buf, n) != n) { ok = false; break; }
-            total += n; lastData = millis();
+            if (out.write(buf, n) != n) {
+                ok = false;
+                break;
+            }
+            total += n;
+            lastData = millis();
         }
-        out.close(); http.end();
+        out.close();
+        http.end();
+
         ok = ok && total > 0 && (expected < 0 || total == (size_t)expected);
-        if (!ok) { SD.remove(tmp.c_str()); Serial.println("[DOWNLOAD] Incomplete."); return false; }
+        if (!ok) {
+            SD.remove(tmp.c_str());
+            Serial.println("[DOWNLOAD] Incomplete.");
+            return false;
+        }
+
         SD.remove(dest.c_str());
-        if (!SD.rename(tmp.c_str(), dest.c_str())) { SD.remove(tmp.c_str()); return false; }
+        if (!SD.rename(tmp.c_str(), dest.c_str())) {
+            SD.remove(tmp.c_str());
+            return false;
+        }
         Serial.printf("[DOWNLOAD] Saved %u bytes.\n", (unsigned)total);
         return true;
     }
@@ -311,10 +444,42 @@ private:
     bool read() const { return digitalRead(pin) == LOW; }
 
     static HoldStage stageFor(uint32_t held) {
-        if (held >= Config::SETUP_WIPE_MS)   return HoldStage::Wipe;
-        if (held >= Config::SETUP_CANCEL_MS) return HoldStage::Cancel;
-        if (held >= Config::SETUP_HOLD_MS)   return HoldStage::SetupWifi;
+        if (held >= Config::SETUP_WIPE_MS) {
+            return HoldStage::Wipe;
+        }
+        if (held >= Config::SETUP_CANCEL_MS) {
+            return HoldStage::Cancel;
+        }
+        if (held >= Config::SETUP_HOLD_MS) {
+            return HoldStage::SetupWifi;
+        }
         return HoldStage::None;
+    }
+
+    // The button has just been let go: what was that?
+    Gesture released(uint32_t now) {
+        const HoldStage held = stageFor(now - pressedAt);
+
+        if (held == HoldStage::Wipe) {
+            awaitingSecond = false;
+            return Gesture::WIPE;
+        }
+        if (held == HoldStage::Cancel) {
+            awaitingSecond = false;                    // let go in the warning zone: nothing happens
+            return Gesture::NONE;
+        }
+        if (held == HoldStage::SetupWifi) {
+            awaitingSecond = false;
+            return Gesture::FORGET_WIFI;
+        }
+
+        if (awaitingSecond) {
+            awaitingSecond = false;
+            return Gesture::DOUBLE_PRESS;
+        }
+        awaitingSecond = true;                         // maybe a second press follows: decided in poll()
+        releasedAt = now;
+        return Gesture::NONE;
     }
 
 public:
@@ -335,24 +500,21 @@ public:
         const uint32_t now = millis();
         const bool reading = read();
 
-        if (reading != raw) { raw = reading; rawChangedAt = now; }
+        if (reading != raw) {
+            raw = reading;
+            rawChangedAt = now;
+        }
 
         Gesture result = Gesture::NONE;
 
         if (now - rawChangedAt >= DEBOUNCE_MS && raw != down) {
-
             down = raw;
             if (down) {
                 pressedAt = now;
             } else if (ignoreUntilRelease) {
                 ignoreUntilRelease = false;
             } else {
-                const HoldStage held = stageFor(now - pressedAt);
-                if (held == HoldStage::Wipe)           { awaitingSecond = false; result = Gesture::WIPE; }
-                else if (held == HoldStage::Cancel)    { awaitingSecond = false; }                        // let go in the warning zone: nothing happens
-                else if (held == HoldStage::SetupWifi) { awaitingSecond = false; result = Gesture::FORGET_WIFI; }
-                else if (awaitingSecond)               { awaitingSecond = false; result = Gesture::DOUBLE_PRESS; }
-                else                                   { awaitingSecond = true; releasedAt = now; }
+                result = released(now);
             }
         }
 
@@ -371,35 +533,55 @@ public:
 // ───────────────────────── Wi-Fi + setup portal ─────────────────────────
 //  Open hotspot "Jukebox-Setup". A wildcard DNS server makes most phones/laptops pop their own
 //  "sign in to network" prompt automatically; otherwise visit http://192.168.4.1/ yourself.
+//
+//  The link itself is looked after by the Wi-Fi driver, which reconnects on its own after a drop. This class only
+//  starts the first connection (at boot, and after a network is saved) and watches the result: loop() reads the
+//  driver's status flag, which costs nothing and sends nothing.
 class WiFiSetup {
-    Storage& storage; StatusLed& led;
+    Storage& storage;
+    StatusLed& led;
     WebServer server{ 80 };
     DNSServer dns;
-    String ssid, password;
+    String ssid;
+    String password;
     bool portalOpen = false;
     uint32_t portalUntil = 0;
     bool autoConnect = true;            // off after a hold, until new credentials are saved
     bool linked = false;
-    uint32_t lastAttemptAt = 0;
 
     static constexpr const char* PAGE = R"HTML(<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jukebox Setup</title>
 <style>body{font-family:sans-serif;background:#171717;color:#fff;padding:30px}input,button{display:block;width:100%;box-sizing:border-box;padding:14px;margin:12px 0;border-radius:8px;border:0}button{background:#2563eb;color:#fff;font-weight:bold}</style></head>
 <body><h2>Jukebox Wi-Fi setup</h2><form action="/save" method="POST"><label>Network name</label><input name="ssid" required><label>Password</label><input name="password" type="password"><button type="submit">Save and connect</button></form></body></html>)HTML";
 
     void handleSave() {
-        String s = server.arg("ssid"), p = server.arg("password"); s.trim();
-        if (s.isEmpty() || s.length() > 32 || p.length() > 63) { server.send(400, "text/plain", "Network name must be 1-32 characters, password at most 63."); return; }
-        if (!storage.saveWiFiCredentials(s, p)) { server.send(500, "text/plain", "Could not save"); return; }
-        ssid = s; password = p; autoConnect = true;
+        String newSsid = server.arg("ssid");
+        String newPassword = server.arg("password");
+        newSsid.trim();
+
+        if (newSsid.isEmpty() || newSsid.length() > 32 || newPassword.length() > 63) {
+            server.send(400, "text/plain", "Network name must be 1-32 characters, password at most 63.");
+            return;
+        }
+        if (!storage.saveWiFiCredentials(newSsid, newPassword)) {
+            server.send(500, "text/plain", "Could not save");
+            return;
+        }
+
+        ssid = newSsid;
+        password = newPassword;
+        autoConnect = true;
         server.send(200, "text/html", "<h2>Saved</h2><p>Connecting. The setup window closes once the jukebox is online.</p>");
         connect();
     }
+
     void connect() {                    // non-blocking; loop() watches the result
-        if (ssid.isEmpty()) return;
+        if (ssid.isEmpty()) {
+            return;
+        }
         Serial.printf("[WIFI] connecting to \"%s\"\n", ssid.c_str());
         WiFi.begin(ssid.c_str(), password.c_str());
-        lastAttemptAt = millis();
     }
+
     void openPortal() {
         if (!portalOpen) {
             WiFi.mode(WIFI_AP_STA);
@@ -412,8 +594,11 @@ class WiFiSetup {
         }
         portalUntil = millis() + Config::SETUP_WINDOW_MS;
     }
+
     void closePortal(const char* why) {
-        if (!portalOpen) return;
+        if (!portalOpen) {
+            return;
+        }
         server.stop();
         dns.stop();
         WiFi.softAPdisconnect(true);
@@ -428,6 +613,12 @@ public:
     bool isPortalOpen() const { return portalOpen; }
     bool isConnected() const { return WiFi.status() == WL_CONNECTED; }
 
+    // True when there is a saved network the unit is meant to be on (false for a fresh unit, or just after a hold).
+    bool hasNetwork() const { return !ssid.isEmpty() && autoConnect; }
+
+    // Start a fresh connection attempt to the saved network.
+    void reconnect() { connect(); }
+
     void begin() {
         WiFi.mode(WIFI_STA);
         server.on("/", HTTP_GET, [this]() { server.send(200, "text/html", PAGE); });
@@ -438,12 +629,18 @@ public:
         server.onNotFound([this]() { server.send(200, "text/html", PAGE); });
 
 #ifdef SIM_BUILD
-        ssid = Config::SIM_SSID; password = "";
+        ssid = Config::SIM_SSID;
+        password = "";
 #else
-        if (!storage.loadWiFiCredentials(ssid, password)) Serial.println("[WIFI] no saved network");
+        if (!storage.loadWiFiCredentials(ssid, password)) {
+            Serial.println("[WIFI] no saved network");
+        }
 #endif
-        if (ssid.isEmpty()) openPortal();
-        else connect();
+        if (ssid.isEmpty()) {
+            openPortal();
+        } else {
+            connect();
+        }
     }
 
     // Hold: forget the saved network (SD file + the driver's own copy), keep the link down until new
@@ -463,7 +660,9 @@ public:
         if (portalOpen) {
             dns.processNextRequest();
             server.handleClient();
-            if ((int32_t)(now - portalUntil) >= 0) closePortal("timeout");
+            if ((int32_t)(now - portalUntil) >= 0) {
+                closePortal("timeout");
+            }
         }
 
         const bool up = isConnected();
@@ -474,8 +673,6 @@ public:
         }
         led.setWifi(up);
         linked = up;
-
-        if (!up && autoConnect && !ssid.isEmpty() && now - lastAttemptAt >= Config::WIFI_RETRY_MS) connect();
     }
 };
 
@@ -486,37 +683,86 @@ class AudioPlayer {
     AudioFileSourceSD* file = nullptr;
     float volume = 0.5f;
     bool paused = false;
+
     void release() {
-        if (decoder) { decoder->stop(); delete decoder; decoder = nullptr; }
-        if (file) { delete file; file = nullptr; }
+        if (decoder) {
+            decoder->stop();
+            delete decoder;
+            decoder = nullptr;
+        }
+        if (file) {
+            delete file;
+            file = nullptr;
+        }
         paused = false;
     }
+
 public:
     void begin() {
         output.SetChannels(1);     // mono: forces GPIO25-only, keeps GPIO26 (DAC2) free for the setup button
         output.SetGain(volume);
     }
+
     bool play(const String& path) {
         release();
+
         file = new AudioFileSourceSD(path.c_str());
-        if (!file->isOpen()) { release(); return false; }
+        if (!file->isOpen()) {
+            release();
+            return false;
+        }
+
         decoder = new AudioGeneratorMP3();
-        if (!decoder->begin(file, &output)) { release(); return false; }
+        if (!decoder->begin(file, &output)) {
+            release();
+            return false;
+        }
+
         Serial.printf("[AUDIO] Playing %s\n", path.c_str());
         return true;
     }
-    void stop() { if (decoder) Serial.println("[AUDIO] Stop."); release(); }
-    bool isPlaying() const { return decoder && decoder->isRunning(); }
+
+    void stop() {
+        if (decoder) {
+            Serial.println("[AUDIO] Stop.");
+        }
+        release();
+    }
+
+    bool isPlaying() const { return decoder && decoder->isRunning(); }     // stays true while paused: the decoder is never stopped
     bool isPaused() const { return paused; }
-    void pause() { if (isPlaying() && !paused) { paused = true; Serial.println("[AUDIO] pause"); } }
-    void resume() { if (paused) { paused = false; Serial.println("[AUDIO] resume"); } }
+
+    void pause() {
+        if (isPlaying() && !paused) {
+            paused = true;
+            Serial.println("[AUDIO] pause");
+        }
+    }
+
+    void resume() {
+        if (paused) {
+            paused = false;
+            Serial.println("[AUDIO] resume");
+        }
+    }
+
     // True once the moment a track finishes on its own (not via stop()/a new play()).
     bool loop() {
-        if (paused || !decoder) return false;
-        if (decoder->isRunning() && !decoder->loop()) { Serial.println("[AUDIO] Finished."); stop(); return true; }
+        if (paused || !decoder) {
+            return false;
+        }
+        if (decoder->isRunning() && !decoder->loop()) {
+            Serial.println("[AUDIO] Finished.");
+            stop();
+            return true;
+        }
         return false;
     }
-    void setVolume(float v) { volume = constrain(v, 0.0f, Config::MAX_VOLUME); output.SetGain(volume); }
+
+    void setVolume(float v) {
+        volume = constrain(v, 0.0f, Config::MAX_VOLUME);
+        output.SetGain(volume);
+    }
 };
 
 // ───────────────────────── RFID  (debounced by UID, not by play state) ─────────────────────────
@@ -525,25 +771,43 @@ class RFIDManager {
     MFRC522 reader{ Pins::RFID_CS, Pins::RFID_RST };
     String lastUid;
     uint32_t lastSeenAt = 0;
+
 public:
     void begin() { reader.PCD_Init(); }
+
     // Chip version register: 0x91/0x92 on a real RC522; 0x00 or 0xFF means it isn't answering on SPI.
     uint8_t version() { return reader.PCD_ReadRegister(MFRC522::VersionReg); }
+
     // Forget whatever card we were tracking, so its very next detection counts as fresh again.
     void forget() { lastUid = ""; }
+
     // True once when a DIFFERENT card than the one we're tracking is presented.
     bool scan(String& uid) {
         const uint32_t now = millis();
+
         if (!reader.PICC_IsNewCardPresent() || !reader.PICC_ReadCardSerial()) {
-            if (!lastUid.isEmpty() && now - lastSeenAt > PRESENCE_TIMEOUT_MS) forget();
+            if (!lastUid.isEmpty() && now - lastSeenAt > PRESENCE_TIMEOUT_MS) {
+                forget();
+            }
             return false;
         }
+
         String id = "";
-        for (byte i = 0; i < reader.uid.size; i++) { if (reader.uid.uidByte[i] < 0x10) id += "0"; id += String(reader.uid.uidByte[i], HEX); }
+        for (byte i = 0; i < reader.uid.size; i++) {
+            if (reader.uid.uidByte[i] < 0x10) {
+                id += "0";
+            }
+            id += String(reader.uid.uidByte[i], HEX);
+        }
         id.toUpperCase();
-        reader.PICC_HaltA(); reader.PCD_StopCrypto1();
+
+        reader.PICC_HaltA();
+        reader.PCD_StopCrypto1();
         lastSeenAt = now;
-        if (id == lastUid) return false;       // same card still resting: not a new trigger
+
+        if (id == lastUid) {
+            return false;                              // same card still resting: not a new trigger
+        }
         lastUid = uid = id;
         return true;
     }
@@ -561,38 +825,92 @@ float previousVolume = -1;
 uint32_t lastVolumeUpdate = 0;
 bool booted = false;
 
+// A card needs the network but the link is down. The driver is already trying to get it back on its own; start a
+// fresh attempt and give it a moment, keeping the music and the LED alive meanwhile. False when there is no saved
+// network to wait for, or it did not come back in time.
+bool waitForWifi() {
+    if (wifi.isConnected()) {
+        return true;
+    }
+    if (!wifi.hasNetwork()) {
+        return false;
+    }
+
+    wifi.reconnect();
+    const uint32_t start = millis();
+    while (!wifi.isConnected() && millis() - start < Config::WIFI_WAIT_MS) {
+        wifi.loop();
+        led.loop();
+        if (audio.loop()) {
+            rfid.forget();
+        }
+        delay(1);
+    }
+    wifi.loop();                                       // let the LED and the portal see a link that came up on the last pass
+    return wifi.isConnected();
+}
+
 bool downloadTrack(const String& uid) {
-    if (!wifi.isConnected()) { Serial.println("[JUKEBOX] No Wi-Fi, cannot download."); return false; }
-    audio.stop();                                   // free the decoder before TLS (heap)
-    led.setDownloading(true); led.loop();
+    if (!waitForWifi()) {
+        Serial.println("[JUKEBOX] No Wi-Fi, cannot download.");
+        return false;
+    }
+
+    audio.stop();                                      // free the decoder before TLS (heap)
+    led.setDownloading(true);
+    led.loop();
+
     WiFiClientSecure client;
-    client.setInsecure();                           // DEVELOPMENT ONLY: use setCACert(AmazonRootCA1) for production
-    bool ok = storage.download(uid, client, String(Config::S3_BASE_URL) + "/" + uid + ".mp3", [] { led.loop(); });   // keeps the LED breathing for the whole transfer
+    client.setInsecure();                              // DEVELOPMENT ONLY: use setCACert(AmazonRootCA1) for production
+    const String url = String(Config::S3_BASE_URL) + "/" + uid + ".mp3";
+    bool ok = storage.download(uid, client, url, [] { led.loop(); });      // keeps the LED breathing for the whole transfer
     client.stop();
+
     led.setDownloading(false);
     return ok;
 }
 
 void handleCard(const String& uid) {
     Serial.printf("[JUKEBOX] card %s\n", uid.c_str());
+
     if (!storage.trackExists(uid) && !downloadTrack(uid)) {
         Serial.println("[JUKEBOX] Track unavailable.");
         led.flashError();
-        rfid.forget();               // let a retap retry immediately (e.g. after fixing the file)
+        rfid.forget();                                 // let a retap retry immediately (e.g. after fixing the file)
         return;
     }
-    if (!audio.play(storage.trackPath(uid))) { led.flashError(); rfid.forget(); return; }
-    currentUid = uid; led.clearError();
+
+    if (!audio.play(storage.trackPath(uid))) {
+        led.flashError();
+        rfid.forget();
+        return;
+    }
+
+    currentUid = uid;
+    led.clearError();
+}
+
+// A card was dropped. The card whose track is already playing (or paused) does nothing: the button resumes, and
+// double-pressing restarts. Any other card plays from the start, downloading first if it must.
+void presentCard(const String& uid) {
+    if (uid == currentUid && audio.isPlaying()) {
+        Serial.printf("[JUKEBOX] card %s is already playing\n", uid.c_str());
+        return;
+    }
+    handleCard(uid);
 }
 
 // Hold 10 s and release: factory reset. Deletes every story and the saved Wi-Fi from the SD card, then opens the setup window.
 void wipeAndOpen() {
     Serial.println("[WIPE] deleting stories and settings from the SD card");
-    audio.stop();                                   // no file may be open while it is deleted
+    audio.stop();                                      // no file may be open while it is deleted
     currentUid = "";
-    led.setWiping(true); led.loop();
+
+    led.setWiping(true);
+    led.loop();
     const size_t removed = storage.wipe([] { led.loop(); });
     led.setWiping(false);
+
     rfid.forget();
     Serial.printf("[WIPE] done, %u files removed\n", (unsigned)removed);
     wifi.forgetAndOpen();
@@ -623,13 +941,26 @@ void setup() {
     Serial.begin(115200);
     led.begin();
     setupButton.begin();
-    analogReadResolution(12); analogSetPinAttenuation(Pins::POT, ADC_11db);
+
+    analogReadResolution(12);
+    analogSetPinAttenuation(Pins::POT, ADC_11db);
+
     // both chip selects HIGH before any bus is initialised (the RC522 would otherwise listen to SD traffic)
-    pinMode(Pins::RFID_CS, OUTPUT); digitalWrite(Pins::RFID_CS, HIGH);
-    pinMode(Pins::SD_CS, OUTPUT);   digitalWrite(Pins::SD_CS, HIGH);
+    pinMode(Pins::RFID_CS, OUTPUT);
+    digitalWrite(Pins::RFID_CS, HIGH);
+    pinMode(Pins::SD_CS, OUTPUT);
+    digitalWrite(Pins::SD_CS, HIGH);
+
     SPI.begin(Pins::SPI_SCK, Pins::SPI_MISO, Pins::SPI_MOSI);   // VSPI: RC522 only
-    if (!storage.begin()) { led.setFatal(); Serial.println("[FATAL] SD card unavailable."); return; }
-    rfid.begin(); audio.begin();
+
+    if (!storage.begin()) {
+        led.setFatal();
+        Serial.println("[FATAL] SD card unavailable.");
+        return;
+    }
+
+    rfid.begin();
+    audio.begin();
     wifi.begin();
     booted = true;
     Serial.println("[SYSTEM] Initialisation complete.");
@@ -638,27 +969,42 @@ void setup() {
 
 void loop() {
     led.loop();
-    if (!booted) { delay(50); return; }
+    if (!booted) {
+        delay(50);
+        return;
+    }
+
     wifi.loop();
     led.setSetup(wifi.isPortalOpen());
 
     const SetupButton::Gesture gesture = setupButton.poll();
-    led.setHold(setupButton.stage());              // while held, the LED shows what releasing now would do
+    led.setHold(setupButton.stage());                  // while held, the LED shows what releasing now would do
     switch (gesture) {
         case SetupButton::Gesture::PRESS:
-            if (audio.isPlaying()) {       // isPlaying() stays true while paused: the decoder is never stopped
-                if (audio.isPaused()) audio.resume(); else audio.pause();
+            if (audio.isPlaying()) {                   // isPlaying() stays true while paused: the decoder is never stopped
+                if (audio.isPaused()) {
+                    audio.resume();
+                } else {
+                    audio.pause();
+                }
             }
             break;
+
         case SetupButton::Gesture::DOUBLE_PRESS:
-            if (!currentUid.isEmpty()) { Serial.printf("[JUKEBOX] restart %s\n", currentUid.c_str()); audio.play(storage.trackPath(currentUid)); }
+            if (!currentUid.isEmpty()) {
+                Serial.printf("[JUKEBOX] restart %s\n", currentUid.c_str());
+                audio.play(storage.trackPath(currentUid));
+            }
             break;
+
         case SetupButton::Gesture::FORGET_WIFI:
             wifi.forgetAndOpen();
             break;
+
         case SetupButton::Gesture::WIPE:
             wipeAndOpen();
             break;
+
         case SetupButton::Gesture::NONE:
             break;
     }
@@ -667,17 +1013,32 @@ void loop() {
         lastVolumeUpdate = millis();
         const float v = volumeForKnob(analogReadMilliVolts(Pins::POT));
         const bool atEnd = v <= 0.0f || v >= Config::MAX_VOLUME;     // the ends always apply: 'mute' must be exactly 0
-        if (v != previousVolume && (atEnd || fabsf(v - previousVolume) > 0.01f)) { previousVolume = v; audio.setVolume(v); }
+        if (v != previousVolume && (atEnd || fabsf(v - previousVolume) > 0.01f)) {
+            previousVolume = v;
+            audio.setVolume(v);
+        }
     }
 
     String uid;
     if (rfid.scan(uid)) {
         Serial.printf("[JUKEBOX] card %s detected\n", uid.c_str());
-        handleCard(uid);
+        presentCard(uid);
     }
+
 #ifdef SIM_BUILD
-    if (Serial.available()) { String line = Serial.readStringUntil('\n'); line.trim(); if (line.startsWith("CARD ")) { uid = line.substring(5); uid.toUpperCase(); handleCard(uid); } }
+    if (Serial.available()) {
+        String line = Serial.readStringUntil('\n');
+        line.trim();
+        if (line.startsWith("CARD ")) {
+            uid = line.substring(5);
+            uid.toUpperCase();
+            presentCard(uid);
+        }
+    }
 #endif
-    if (audio.loop()) rfid.forget();     // track finished on its own: same card can retrigger without being lifted
+
+    if (audio.loop()) {
+        rfid.forget();                                 // track finished on its own: same card can retrigger without being lifted
+    }
     delay(1);
 }
