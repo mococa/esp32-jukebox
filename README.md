@@ -150,6 +150,7 @@ src/index.html  the tabbed site: 3D · Components · Wokwi · Code
 src/build.js    writes dist/: site, variants, Wokwi projects, firmware sources, pins
 src/hardware.js parts, nets, pins: the wiring single source of truth
 firmware/      m5/ and dac/ (PlatformIO)
+firmware/test/ host tests: the real main.cpp files against fake Arduino/RC522/SD/Wi-Fi/N9301 (no ESP32 needed)
 out/ dist/     build output (gitignored, deterministic)
 ```
 
@@ -158,6 +159,7 @@ bun install
 bun src/case.js          # STLs + fit check
 bun src/build.js         # dist/ (site, wokwi, firmware snapshot)
 bun run serve        # http://127.0.0.1:8765/dist/
+bun run test:firmware   # host tests for both firmwares (needs g++), seconds
 ```
 
 Print settings: PLA or PETG, 0.2–0.28 mm layers, 3 perimeters, 15–20 % infill, **no supports**. The shell is

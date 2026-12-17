@@ -8,6 +8,7 @@
     "build": "bun src/build.js",
     "serve": "python3 -m http.server 8765 --directory dist",
     "typecheck": "bun check",
+    "test:firmware": "bun firmware/test/run.ts",
     "check-flash-installation:win": "powershell -NoProfile -Command \"& \\\"\\$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\\\" --version; if (\\$LASTEXITCODE -ne 0) { Write-Host 'Please install PlatformIO'; exit 1 }\"",
     "check-flash-installation": "bun -e \"const win = process.platform === 'win32'; const r = Bun.spawnSync(['bun', 'run', win ? 'check-flash-installation:win' : 'check-flash-installation:unix'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }); if (r.exitCode !== 0) { process.exit(1); }\"",
     "flash:win": "powershell -NoProfile -Command \"& \\\"\\$env:USERPROFILE\\.platformio\\penv\\Scripts\\pio.exe\\\" run -e esp32dev -t upload --upload-port COM3 -d '.\\firmware\\m5'; exit \\$LASTEXITCODE\"",
