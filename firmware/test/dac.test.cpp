@@ -110,8 +110,9 @@ using Bytes = std::vector<uint8_t>;
 const Bytes A{0x04, 0xA1, 0xB2, 0xC3};     // card A -> 04A1B2C3
 const Bytes B{0x04, 0x11, 0x22, 0x33};     // card B -> 04112233
 
+// The LED as the eye sees it: which channels are lit (colour name) and the PWM duty of the lit ones (0..255).
 std::string ledColour() {
-    const int r = fake::pin[Pins::LED_R].out, g = fake::pin[Pins::LED_G].out, b = fake::pin[Pins::LED_B].out;
+    const int r = fake::pwmDuty(Pins::LED_R), g = fake::pwmDuty(Pins::LED_G), b = fake::pwmDuty(Pins::LED_B);
     if (r < 0 || g < 0 || b < 0) return "undriven";
     if (!r && !g && !b) return "off";
     if (r && !g && !b) return "red";
@@ -121,6 +122,7 @@ std::string ledColour() {
     if (r && !g && b) return "magenta";
     return "other";
 }
+int ledDutyNow() { return std::max({fake::pwmDuty(Pins::LED_R), fake::pwmDuty(Pins::LED_G), fake::pwmDuty(Pins::LED_B)}); }
 
 void run(uint32_t ms, const std::function<void()>& each = {}) {
     const uint32_t start = fake::now;
@@ -871,17 +873,21 @@ TEST("offline: an unknown card while a track plays does not cut the track off") 
     CHECK(t::ledSeen(600) == (std::set<std::string>{"red", "off"}));
 }
 
-TEST("download: the LED is the blue blink — on and off — for the whole transfer, then steady blue") {
-    t::onS3("04A1B2C3", std::string(10 * 1024, 'x'));
-    fake::s3.msPerRead = 100;                                        // a slow link: ~1 s for ten 1 KB chunks
+TEST("download: the LED breathes blue — a smooth fade, not a hard blink — for the whole transfer, then steady blue") {
+    t::onS3("04A1B2C3", std::string(60 * 1024, 'x'));
+    fake::s3.msPerRead = 70;                                         // a slow link: ~4 s for sixty 1 KB chunks (70 ms: not a divisor of the breath, so many levels get sampled)
     t::ready();
-    std::set<std::string> seen;
-    fake::onNetRead = [&] { seen.insert(t::ledColour()); };
+    std::set<std::string> colours;
+    std::set<int> duties;
+    fake::onNetRead = [&] { colours.insert(t::ledColour()); duties.insert(t::ledDutyNow()); };
     t::tap(t::A, 50);
-    CHECK(seen == (std::set<std::string>{"blue", "off"}));
+    CHECK(colours == (std::set<std::string>{"blue", "off"}));
+    CHECK(duties.size() >= 15);                                      // many brightness levels: it fades
+    CHECK(*duties.rbegin() >= 200 && *duties.begin() <= 60);          // from nearly full down to nearly dark
     CHECK_EQ(fake::audio.plays.size(), 1u);
     fake::onNetRead = nullptr;
     CHECK(t::ledSeen(600) == (std::set<std::string>{"blue"}));
+    CHECK_EQ(t::ledDutyNow(), 255);                                  // and back to steady, full-brightness Wi-Fi blue
 }
 
 TEST("download: a failed download ends the blink and shows the red error blink") {
@@ -890,6 +896,335 @@ TEST("download: a failed download ends the blink and shows the red error blink")
     t::ready();
     t::tap(t::A);
     CHECK(t::ledSeen(600) == (std::set<std::string>{"red", "off"}));
+}
+
+// ======================================================================= status LED: colour + rhythm
+// Steady / SlowBlink (breathing, 2 s) / Blink (0.5 s) / QuickBlink (0.3 s); red errors last 3 s, fatal never ends.
+
+TEST("LED brightness: Steady is always full") {
+    for (uint32_t e : {0u, 1u, 999u, 123456u}) CHECK(ledBrightness(LedRhythm::Steady, e) == 1.0f);
+}
+
+TEST("LED brightness: Blink is lit for the first 250 ms of every 500 ms cycle and dark for the next 250") {
+    for (uint32_t base = 0; base < 2000; base += 500) {
+        CHECK(ledBrightness(LedRhythm::Blink, base) == 1.0f);
+        CHECK(ledBrightness(LedRhythm::Blink, base + 249) == 1.0f);
+        CHECK(ledBrightness(LedRhythm::Blink, base + 250) == 0.0f);
+        CHECK(ledBrightness(LedRhythm::Blink, base + 499) == 0.0f);
+    }
+}
+
+TEST("LED brightness: QuickBlink is lit for 150 ms of every 300 ms cycle and dark for the other 150") {
+    for (uint32_t base = 0; base < 1200; base += 300) {
+        CHECK(ledBrightness(LedRhythm::QuickBlink, base) == 1.0f);
+        CHECK(ledBrightness(LedRhythm::QuickBlink, base + 149) == 1.0f);
+        CHECK(ledBrightness(LedRhythm::QuickBlink, base + 150) == 0.0f);
+        CHECK(ledBrightness(LedRhythm::QuickBlink, base + 299) == 0.0f);
+    }
+}
+
+TEST("LED brightness: SlowBlink is a linear breath — full, down to dark at 1 s, back to full at 2 s") {
+    auto near = [](float a, float b) { return fabsf(a - b) < 1e-5f; };
+    CHECK(near(ledBrightness(LedRhythm::SlowBlink, 0), 1.0f));
+    CHECK(near(ledBrightness(LedRhythm::SlowBlink, 250), 0.75f));
+    CHECK(near(ledBrightness(LedRhythm::SlowBlink, 500), 0.5f));
+    CHECK(near(ledBrightness(LedRhythm::SlowBlink, 1000), 0.0f));
+    CHECK(near(ledBrightness(LedRhythm::SlowBlink, 1500), 0.5f));
+    CHECK(near(ledBrightness(LedRhythm::SlowBlink, 2000), 1.0f));
+    CHECK(near(ledBrightness(LedRhythm::SlowBlink, 2250), 0.75f));            // and it repeats
+    for (uint32_t e = 0; e < 1000; e += 100) {                                // equal time steps, equal brightness steps
+        CHECK(near(ledBrightness(LedRhythm::SlowBlink, e) - ledBrightness(LedRhythm::SlowBlink, e + 100), 0.1f));
+        CHECK(near(ledBrightness(LedRhythm::SlowBlink, 1000 + e + 100) - ledBrightness(LedRhythm::SlowBlink, 1000 + e), 0.1f));
+    }
+}
+
+TEST("LED duty: gamma-corrected so equal brightness steps look equal, full range, never out of bounds") {
+    CHECK_EQ((int)ledDuty(0.0f), 0);
+    CHECK_EQ((int)ledDuty(1.0f), 255);
+    CHECK_EQ((int)ledDuty(-3.0f), 0);
+    CHECK_EQ((int)ledDuty(7.0f), 255);
+    CHECK(ledDuty(0.5f) >= 55 && ledDuty(0.5f) <= 56);                          // 255 * 0.5^2.2
+    CHECK(ledDuty(0.75f) >= 135 && ledDuty(0.75f) <= 136);
+    int last = 0;
+    for (float b = 0.0f; b <= 1.0f; b += 0.001f) { const int d = ledDuty(b); CHECK(d >= last); last = d; }
+}
+
+namespace lp {
+
+// edges of a StatusLed over `ms`: when it went dark -> lit and lit -> dark
+struct Edges { std::vector<uint32_t> on, off; };
+Edges edges(StatusLed& l, uint32_t ms) {
+    Edges e;
+    bool lit = t::ledDutyNow() > 0;
+    for (uint32_t i = 0; i < ms; i++) {
+        fake::now++;
+        l.loop();
+        const bool nowLit = t::ledDutyNow() > 0;
+        if (nowLit && !lit) e.on.push_back(fake::now);
+        if (!nowLit && lit) e.off.push_back(fake::now);
+        lit = nowLit;
+    }
+    return e;
+}
+
+std::string show(StatusLed& l, uint32_t atMs) { fake::now = atMs; l.loop(); return t::ledColour(); }
+
+}
+
+TEST("LED: three 8-bit PWM channels on the R, G and B pins, fast enough not to flicker, dark at start") {
+    StatusLed l;
+    l.begin();
+    CHECK_EQ(fake::ledcPin[0], (int)Pins::LED_R);
+    CHECK_EQ(fake::ledcPin[1], (int)Pins::LED_G);
+    CHECK_EQ(fake::ledcPin[2], (int)Pins::LED_B);
+    for (int ch = 0; ch < 3; ch++) { CHECK_EQ(fake::ledcBits[ch], 8); CHECK(fake::ledcHz[ch] >= 1000); }
+    CHECK_EQ(t::ledColour(), "off");
+}
+
+TEST("LED: Wi-Fi down is steady amber, Wi-Fi up is steady blue, full brightness, and not rewritten every loop") {
+    StatusLed l;
+    l.begin();
+    CHECK_EQ(lp::show(l, 10), "amber");
+    CHECK_EQ(t::ledDutyNow(), 255);
+    l.setWifi(true);
+    CHECK_EQ(lp::show(l, 11), "blue");
+    CHECK_EQ(t::ledDutyNow(), 255);
+    const int writes = fake::ledcWrites;
+    for (uint32_t ms = 12; ms < 3000; ms++) CHECK_EQ(lp::show(l, ms), "blue");
+    CHECK_EQ(fake::ledcWrites, writes);
+}
+
+TEST("LED: the setup window is magenta on a 500 ms Blink, lit first") {
+    StatusLed l;
+    l.begin();
+    l.setWifi(true);
+    fake::now = 1234;
+    l.setSetup(true);
+    l.loop();
+    CHECK_EQ(t::ledColour(), "magenta");                                       // lit from the very first frame
+    const auto e = lp::edges(l, 3000);
+    CHECK_EQ(e.off[0] - 1234, 250u);
+    CHECK_EQ(e.on[0] - e.off[0], 250u);
+    for (size_t i = 1; i < e.on.size(); i++) CHECK_EQ(e.on[i] - e.on[i - 1], 500u);
+    CHECK(e.on.size() >= 5);
+}
+
+TEST("LED: an error is red on a 300 ms QuickBlink, lit first") {
+    StatusLed l;
+    l.begin();
+    l.setWifi(true);
+    fake::now = 777;
+    l.flashError();
+    l.loop();
+    CHECK_EQ(t::ledColour(), "red");
+    const auto e = lp::edges(l, 2900);
+    CHECK_EQ(e.off[0] - 777, 150u);
+    for (size_t i = 1; i < e.on.size(); i++) CHECK_EQ(e.on[i] - e.on[i - 1], 300u);
+    CHECK(e.on.size() >= 8);
+}
+
+TEST("LED: downloading is blue and breathes — a smooth fade to dark and back every 2 s, never a hard blink") {
+    StatusLed l;
+    l.begin();
+    l.setWifi(true);
+    fake::now = 500;
+    l.setDownloading(true);
+    l.loop();
+    std::vector<int> duty;
+    std::set<std::string> colours;
+    for (uint32_t i = 0; i <= 4000; i++) {
+        fake::now = 500 + i;
+        l.loop();
+        duty.push_back(t::ledDutyNow());
+        colours.insert(t::ledColour());
+    }
+    CHECK(colours == (std::set<std::string>{"blue", "off"}));
+    CHECK_EQ(duty[0], 255);                                                    // starts at full...
+    CHECK_EQ(duty[1000], 0);                                                   // ...fades to dark at 1 s...
+    CHECK_EQ(duty[2000], 255);                                                 // ...is back at full at 2 s...
+    CHECK_EQ(duty[3000], 0);                                                   // ...and repeats
+    CHECK_EQ(duty[4000], 255);
+    CHECK(duty[500] >= 55 && duty[500] <= 56);                                 // halfway down = half brightness, gamma-corrected
+    for (int i = 1; i <= 1000; i++) CHECK(duty[i] <= duty[i - 1]);             // falling, never a jump back up
+    for (int i = 1001; i <= 2000; i++) CHECK(duty[i] >= duty[i - 1]);          // rising
+    std::set<int> distinct(duty.begin(), duty.end());
+    CHECK(distinct.size() > 150);                                              // a real fade, not a few steps
+    int biggestStep = 0;
+    for (size_t i = 1; i < duty.size(); i++) biggestStep = std::max(biggestStep, std::abs(duty[i] - duty[i - 1]));
+    CHECK(biggestStep <= 2);                                                   // no visible jumps between 1 ms frames
+}
+
+TEST("LED: the most urgent signal wins — error, then download, then setup window, then Wi-Fi state") {
+    StatusLed l;
+    l.begin();
+    l.setWifi(true);
+    l.setSetup(true);
+    l.setDownloading(true);
+    l.flashError();
+    CHECK_EQ(lp::show(l, 0), "red");
+    l.clearError();
+    CHECK_EQ(lp::show(l, 1), "blue");
+    CHECK(lp::show(l, 1000) == "off");                                         // the breath is in its dark trough: download, not steady Wi-Fi blue
+    l.setDownloading(false);
+    CHECK_EQ(lp::show(l, 1001), "magenta");
+    l.setSetup(false);
+    CHECK_EQ(lp::show(l, 1002), "blue");
+    l.setWifi(false);
+    CHECK_EQ(lp::show(l, 1003), "amber");
+}
+
+TEST("LED: an error lasts exactly 3 s, then the LED shows the underlying state again") {
+    StatusLed l;
+    l.begin();
+    l.setWifi(true);
+    fake::now = 1000;
+    l.flashError();
+    for (uint32_t ms = 1000; ms < 4000; ms++) {
+        const std::string c = lp::show(l, ms);
+        CHECK(c == "red" || c == "off");
+    }
+    CHECK_EQ(lp::show(l, 4000), "blue");
+}
+
+TEST("LED: an error shown across the millis() wrap-around still ends after 3 s") {
+    StatusLed l;
+    l.begin();
+    l.setWifi(true);
+    fake::now = 0xFFFFFC00u;                                                   // 1 s before the wrap
+    l.flashError();
+    for (uint32_t i = 0; i < 2999; i++) { const std::string c = lp::show(l, fake::now + 1); CHECK(c == "red" || c == "off"); }
+    CHECK_EQ(lp::show(l, fake::now + 1), "blue");
+}
+
+TEST("LED: a second error restarts the 3 s, and clearError ends it at once") {
+    StatusLed l;
+    l.begin();
+    l.setWifi(true);
+    fake::now = 0;
+    l.flashError();
+    for (uint32_t ms = 0; ms < 2000; ms++) lp::show(l, ms);
+    fake::now = 2000;
+    l.flashError();                                                            // at 2 s: now runs until 5 s
+    for (uint32_t ms = 2000; ms < 5000; ms++) { const std::string c = lp::show(l, ms); CHECK(c == "red" || c == "off"); }
+    CHECK_EQ(lp::show(l, 5000), "blue");
+
+    l.flashError();
+    lp::show(l, 5001);
+    l.clearError();
+    CHECK_EQ(lp::show(l, 5002), "blue");
+}
+
+TEST("LED: a fatal error never ends, and nothing clears it") {
+    StatusLed l;
+    l.begin();
+    l.setWifi(true);
+    l.setFatal();
+    l.clearError();
+    for (uint32_t s = 0; s < 600; s++) {                                       // ten minutes, one sample a second
+        const std::string c = lp::show(l, s * 1000);
+        CHECK(c == "red" || c == "off");                                       // blinking red either way; never another colour
+    }
+}
+
+TEST("LED: when an error expires during the setup window, magenta comes back") {
+    StatusLed l;
+    l.begin();
+    l.setSetup(true);
+    fake::now = 0;
+    l.flashError();
+    CHECK_EQ(lp::show(l, 0), "red");
+    CHECK_EQ(lp::show(l, 3000), "magenta");
+}
+
+// ---- the same, through the whole app
+
+static void errorThenRecovers(const std::string& recoveredTo) {
+    const auto during = t::ledSeen(2700);
+    CHECK(during == (std::set<std::string>{"red", "off"}));
+    t::run(500);
+    CHECK_EQ(t::ledColour(), recoveredTo);
+    CHECK(t::ledSeen(1500) == (std::set<std::string>{recoveredTo}));
+}
+
+TEST("error LED: an unknown card with no Wi-Fi blinks red for 3 s, then the LED is back to amber") {
+    t::boot();
+    t::run(300);
+    fake::placeCard(t::A);
+    t::run(10);
+    errorThenRecovers("amber");
+}
+
+TEST("error LED: a 404 from S3 blinks red for 3 s, then the LED is back to blue") {
+    t::ready();
+    fake::placeCard(t::A);
+    t::run(10);
+    errorThenRecovers("blue");
+}
+
+TEST("error LED: a corrupt MP3 blinks red for 3 s, then the LED is back to blue") {
+    t::onSd("04A1B2C3", "BAD-NOT-AN-MP3");
+    t::ready();
+    fake::placeCard(t::A);
+    t::run(10);
+    errorThenRecovers("blue");
+}
+
+TEST("error LED: a download that fails halfway blinks red for 3 s, then the LED is back to blue") {
+    t::onS3("04A1B2C3", std::string(2048, 'x'));
+    fake::s3.routes[t::url("04A1B2C3")].advertised = 9999;
+    t::ready();
+    fake::placeCard(t::A);
+    t::run(10);
+    errorThenRecovers("blue");
+}
+
+TEST("error LED: a card that plays cancels a running error at once") {
+    t::onSd("04112233");
+    t::ready();
+    t::tap(t::A, 50);                                                          // unknown, S3 empty: error
+    CHECK(t::ledSeen(300).count("red") == 1);
+    t::lift(200);
+    t::tap(t::B, 20);                                                          // a card that plays, ~1 s into the error
+    CHECK_EQ(fake::audio.plays.size(), 1u);
+    CHECK(t::ledSeen(600) == (std::set<std::string>{"blue"}));
+}
+
+TEST("error LED: no SD card is fatal — still blinking red two minutes later") {
+    fake::sd.present = false;
+    t::boot();
+    for (int i = 0; i < 120; i++) {
+        const auto seen = t::ledSeen(1000);
+        CHECK(seen.count("red") == 1);
+        CHECK_EQ(seen.count("blue") + seen.count("amber") + seen.count("magenta"), 0u);
+    }
+}
+
+TEST("error LED: an error during the Wi-Fi setup window shows red, then magenta resumes") {
+    t::boot(false);
+    t::run(300);
+    fake::placeCard(t::A);                                                     // unknown card, no network
+    t::run(10);
+    CHECK(t::ledSeen(2700) == (std::set<std::string>{"red", "off"}));
+    t::run(500);
+    CHECK(t::ledSeen(600) == (std::set<std::string>{"magenta", "off"}));
+}
+
+TEST("LED rhythms in the app: setup blinks every 500 ms, an error every 300 ms") {
+    auto period = [](uint32_t ms) {
+        std::vector<uint32_t> on;
+        bool lit = t::ledDutyNow() > 0;
+        t::run(ms, [&] { const bool now = t::ledDutyNow() > 0; if (now && !lit) on.push_back(fake::now); lit = now; });
+        std::set<uint32_t> gaps;
+        for (size_t i = 1; i < on.size(); i++) gaps.insert(on[i] - on[i - 1]);
+        return gaps;
+    };
+    t::boot(false);
+    t::run(5);
+    CHECK(period(3000) == (std::set<uint32_t>{500}));
+
+    fake::placeCard(t::A);
+    t::run(10);
+    CHECK(period(2000) == (std::set<uint32_t>{300}));
 }
 
 // ======================================================================= volume knob: 0 = mute, 1 = max, linear between

@@ -51,6 +51,12 @@ namespace Config {
     constexpr float MAX_VOLUME = 1.0f;                       // gain with the knob fully up: 1.0 = unity
     constexpr uint32_t POT_MUTE_MV = 150;                    // knob at or below this: exactly 0 (the ESP32 ADC is unreliable under ~150 mV)
     constexpr uint32_t POT_FULL_MV = 3150;                   // knob at or above this: exactly MAX_VOLUME (symmetric dead zone; the ADC saturates near the top)
+    constexpr uint32_t LED_SLOW_MS = 2000;                   // SlowBlink: one breath (down to dark and back) takes this long
+    constexpr uint32_t LED_BLINK_MS = 500;                   // Blink: one on+off cycle
+    constexpr uint32_t LED_QUICK_MS = 300;                   // QuickBlink: one on+off cycle
+    constexpr uint32_t LED_ERROR_MS = 3000;                  // how long a card error is shown
+    constexpr float LED_GAMMA = 2.2f;                        // perceived brightness ~ duty^(1/2.2)
+    constexpr uint32_t LED_PWM_HZ = 5000;
     constexpr char S3_BASE_URL[] = "https://YOUR_BUCKET.s3.YOUR_REGION.amazonaws.com";
     constexpr char MUSIC_DIRECTORY[] = "/music";
     constexpr char CONFIG_DIRECTORY[] = "/config";
@@ -69,28 +75,100 @@ float volumeForKnob(uint32_t mv) {
 }
 
 // ───────────────────────── status LED ─────────────────────────
-enum class Status { STARTING, CONNECTING, WIFI_CONNECTED, WIFI_DISCONNECTED, DOWNLOADING, ERROR };
+//  Each signal is a colour plus a rhythm; the most urgent one wins:
+//      error (a few seconds) / fatal (forever)   red      QuickBlink
+//      downloading                               blue     SlowBlink  (breathes: a smooth fade up and down)
+//      Wi-Fi setup window open                   magenta  Blink
+//      Wi-Fi up                                  blue     Steady
+//      Wi-Fi down                                amber    Steady
+enum class LedColour { Off, Red, Amber, Blue, Magenta };
+enum class LedRhythm { Steady, SlowBlink, Blink, QuickBlink };
 
-class StatusLED {
-    Status current = Status::STARTING;
-    bool error = false;
-    bool setupBlink = false;
-    void rgb(bool r, bool g, bool b) { digitalWrite(Pins::LED_R, r); digitalWrite(Pins::LED_G, g); digitalWrite(Pins::LED_B, b); }
+struct LedPattern {
+    LedColour colour;
+    LedRhythm rhythm;
+    bool operator==(const LedPattern& o) const { return colour == o.colour && rhythm == o.rhythm; }
+};
+
+// Brightness 0..1, `elapsed` ms after a pattern started. Every pattern starts lit. The blinks are hard on/off at
+// 50 % duty; SlowBlink breathes: brightness ramps linearly down to dark and back up.
+float ledBrightness(LedRhythm rhythm, uint32_t elapsed) {
+    switch (rhythm) {
+        case LedRhythm::Steady:     return 1.0f;
+        case LedRhythm::SlowBlink: {
+            const float phase = (float)(elapsed % Config::LED_SLOW_MS) / (float)Config::LED_SLOW_MS;
+            return fabsf(2.0f * phase - 1.0f);
+        }
+        case LedRhythm::Blink:      return (elapsed % Config::LED_BLINK_MS) < Config::LED_BLINK_MS / 2 ? 1.0f : 0.0f;
+        case LedRhythm::QuickBlink: return (elapsed % Config::LED_QUICK_MS) < Config::LED_QUICK_MS / 2 ? 1.0f : 0.0f;
+    }
+    return 1.0f;
+}
+
+// PWM duty 0..255 for a brightness. The eye perceives roughly duty^(1/2.2), so the duty is gamma-corrected:
+// equal steps of brightness then look like equal steps of light.
+uint8_t ledDuty(float brightness) {
+    if (brightness <= 0.0f) return 0;
+    if (brightness >= 1.0f) return 255;
+    return (uint8_t)(255.0f * powf(brightness, Config::LED_GAMMA) + 0.5f);
+}
+
+class StatusLed {
+    // LEDC channels, one per colour (Arduino-ESP32 core 2.x API; core 3 renames these to ledcAttach/ledcWrite(pin))
+    static constexpr uint8_t CHANNEL_R = 0, CHANNEL_G = 1, CHANNEL_B = 2;
+
+    bool wifiUp = false, downloading = false, setup = false, fatal = false;
+    bool errorOn = false;
+    uint32_t errorUntil = 0;
+
+    LedPattern shown{ LedColour::Off, LedRhythm::Steady };
+    uint32_t shownSince = 0;
+    LedColour writtenColour = LedColour::Off;
+    int writtenDuty = -1;                              // -1: nothing written yet; later writes only on change
+
+    LedPattern pattern(uint32_t now) {
+        if (errorOn && (int32_t)(now - errorUntil) >= 0) errorOn = false;    // the flash is over
+        if (fatal || errorOn) return { LedColour::Red, LedRhythm::QuickBlink };
+        if (downloading)      return { LedColour::Blue, LedRhythm::SlowBlink };
+        if (setup)            return { LedColour::Magenta, LedRhythm::Blink };
+        return { wifiUp ? LedColour::Blue : LedColour::Amber, LedRhythm::Steady };
+    }
+
+    void write(LedColour c, uint8_t duty) {
+        const bool r = c == LedColour::Red || c == LedColour::Amber || c == LedColour::Magenta;
+        const bool g = c == LedColour::Amber;
+        const bool b = c == LedColour::Blue || c == LedColour::Magenta;
+        ledcWrite(CHANNEL_R, r ? duty : 0);
+        ledcWrite(CHANNEL_G, g ? duty : 0);
+        ledcWrite(CHANNEL_B, b ? duty : 0);
+    }
+
 public:
-    void begin() { pinMode(Pins::LED_R, OUTPUT); pinMode(Pins::LED_G, OUTPUT); pinMode(Pins::LED_B, OUTPUT); rgb(0, 0, 0); }
-    void set(Status s) { current = s; }
-    void setError(bool e) { error = e; }
-    void setSetup(bool on) { setupBlink = on; }
+    void begin() {
+        const uint8_t pins[] = { Pins::LED_R, Pins::LED_G, Pins::LED_B };
+        for (uint8_t i = 0; i < 3; i++) {
+            ledcSetup(i, Config::LED_PWM_HZ, 8);
+            ledcAttachPin(pins[i], i);
+        }
+        write(LedColour::Off, 0);
+    }
+
+    void setWifi(bool up) { wifiUp = up; }
+    void setDownloading(bool on) { downloading = on; }
+    void setSetup(bool on) { setup = on; }
+    void flashError(uint32_t ms = Config::LED_ERROR_MS) { errorOn = true; errorUntil = millis() + ms; }
+    void clearError() { errorOn = false; }
+    void setFatal() { fatal = true; }                  // nothing recovers from this: it never expires
+
     void loop() {
-        if (error) { rgb(((millis() / 150) & 1) ? 1 : 0, 0, 0); return; }     // blinking red overrides everything
-        if (setupBlink) { rgb(((millis() / 250) & 1) ? 1 : 0, 0, ((millis() / 250) & 1) ? 1 : 0); return; }  // blinking magenta
-        switch (current) {
-            case Status::STARTING:
-            case Status::CONNECTING:        rgb(0, 1, 0); break;
-            case Status::WIFI_CONNECTED:    rgb(0, 0, 1); break;
-            case Status::WIFI_DISCONNECTED: rgb(1, 1, 0); break;
-            case Status::DOWNLOADING:       rgb(0, 0, (millis() / 200) & 1); break;   // blinking blue
-            case Status::ERROR:             rgb(1, 0, 0); break;
+        const uint32_t now = millis();
+        const LedPattern wanted = pattern(now);
+        if (!(wanted == shown)) { shown = wanted; shownSince = now; }       // a new pattern starts from its lit frame
+        const uint8_t duty = ledDuty(ledBrightness(shown.rhythm, now - shownSince));
+        if (shown.colour != writtenColour || duty != writtenDuty) {
+            write(shown.colour, duty);
+            writtenColour = shown.colour;
+            writtenDuty = duty;
         }
     }
 };
@@ -236,7 +314,7 @@ public:
 //  Open hotspot "Jukebox-Setup". A wildcard DNS server makes most phones/laptops pop their own
 //  "sign in to network" prompt automatically; otherwise visit http://192.168.4.1/ yourself.
 class WiFiSetup {
-    Storage& storage; StatusLED& led;
+    Storage& storage; StatusLed& led;
     WebServer server{ 80 };
     DNSServer dns;
     String ssid, password;
@@ -261,7 +339,6 @@ class WiFiSetup {
     void connect() {                    // non-blocking; loop() watches the result
         if (ssid.isEmpty()) return;
         Serial.printf("[WIFI] connecting to \"%s\"\n", ssid.c_str());
-        led.set(Status::CONNECTING);
         WiFi.begin(ssid.c_str(), password.c_str());
         lastAttemptAt = millis();
     }
@@ -288,7 +365,7 @@ class WiFiSetup {
     }
 
 public:
-    WiFiSetup(Storage& s, StatusLED& l) : storage(s), led(l) {}
+    WiFiSetup(Storage& s, StatusLed& l) : storage(s), led(l) {}
 
     bool isPortalOpen() const { return portalOpen; }
     bool isConnected() const { return WiFi.status() == WL_CONNECTED; }
@@ -336,7 +413,7 @@ public:
             Serial.printf("[WIFI] online, IP %s\n", WiFi.localIP().toString().c_str());
             closePortal("connected");
         }
-        led.set(up ? Status::WIFI_CONNECTED : Status::WIFI_DISCONNECTED);
+        led.setWifi(up);
         linked = up;
 
         if (!up && autoConnect && !ssid.isEmpty() && now - lastAttemptAt >= Config::WIFI_RETRY_MS) connect();
@@ -414,7 +491,7 @@ public:
 };
 
 // ───────────────────────── app ─────────────────────────
-StatusLED led;
+StatusLed led;
 Storage storage;
 WiFiSetup wifi(storage, led);
 AudioPlayer audio;
@@ -428,11 +505,12 @@ bool booted = false;
 bool downloadTrack(const String& uid) {
     if (!wifi.isConnected()) { Serial.println("[JUKEBOX] No Wi-Fi, cannot download."); return false; }
     audio.stop();                                   // free the decoder before TLS (heap)
-    led.set(Status::DOWNLOADING); led.loop();
+    led.setDownloading(true); led.loop();
     WiFiClientSecure client;
     client.setInsecure();                           // DEVELOPMENT ONLY: use setCACert(AmazonRootCA1) for production
-    bool ok = storage.download(uid, client, String(Config::S3_BASE_URL) + "/" + uid + ".mp3", [] { led.loop(); });   // keeps the blue blink alive for the whole transfer
+    bool ok = storage.download(uid, client, String(Config::S3_BASE_URL) + "/" + uid + ".mp3", [] { led.loop(); });   // keeps the LED breathing for the whole transfer
     client.stop();
+    led.setDownloading(false);
     return ok;
 }
 
@@ -440,12 +518,12 @@ void handleCard(const String& uid) {
     Serial.printf("[JUKEBOX] card %s\n", uid.c_str());
     if (!storage.trackExists(uid) && !downloadTrack(uid)) {
         Serial.println("[JUKEBOX] Track unavailable.");
-        led.setError(true);
+        led.flashError();
         rfid.forget();               // let a retap retry immediately (e.g. after fixing the file)
         return;
     }
-    if (!audio.play(storage.trackPath(uid))) { led.setError(true); rfid.forget(); return; }
-    currentUid = uid; led.setError(false);
+    if (!audio.play(storage.trackPath(uid))) { led.flashError(); rfid.forget(); return; }
+    currentUid = uid; led.clearError();
 }
 
 void health() {
@@ -478,7 +556,7 @@ void setup() {
     pinMode(Pins::RFID_CS, OUTPUT); digitalWrite(Pins::RFID_CS, HIGH);
     pinMode(Pins::SD_CS, OUTPUT);   digitalWrite(Pins::SD_CS, HIGH);
     SPI.begin(Pins::SPI_SCK, Pins::SPI_MISO, Pins::SPI_MOSI);   // VSPI: RC522 only
-    if (!storage.begin()) { led.setError(true); Serial.println("[FATAL] SD card unavailable."); return; }
+    if (!storage.begin()) { led.setFatal(); Serial.println("[FATAL] SD card unavailable."); return; }
     rfid.begin(); audio.begin();
     wifi.begin();
     booted = true;

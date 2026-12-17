@@ -117,10 +117,19 @@ placeholder), and `client.setInsecure()` in `downloadTrack()` should become `set
 Tracks already on the SD card play with or without Wi-Fi; the network is only needed to fetch a card that
 isn't on the SD card yet.
 
-LED: **blue** online, **amber** Wi-Fi down, **blinking blue** downloading (for the whole transfer),
-**blinking red** error (SD missing, unknown card with no Wi-Fi, download failed, corrupt MP3; cleared by the next
-card that plays), **blinking magenta** Wi-Fi setup window open. The same card left on the reader does not restart
-the track. An unknown card while offline does not cut off the track that is playing.
+LED: each signal is a colour plus a rhythm (`LedColour` / `LedRhythm` in the firmware). The most urgent one wins.
+
+| Signal | LED |
+| --- | --- |
+| Card error: unknown card with no Wi-Fi, download failed, corrupt MP3 | **red**, quick blink (0.3 s), for 3 s |
+| SD card missing (fatal) | **red**, quick blink, until you fix it and power-cycle |
+| Downloading a track | **blue**, slow *breathing* fade (2 s), for the whole transfer |
+| Wi-Fi setup window open | **magenta**, blink (0.5 s) |
+| Wi-Fi connected | **blue**, steady |
+| Wi-Fi down | **amber**, steady |
+
+A card that plays cancels a running error at once. The same card left on the reader does not restart the track.
+An unknown card while offline does not cut off the track that is playing.
 
 Volume knob: fully down is exactly mute (0), fully up is exactly full volume (1.0), linear in between. The
 bottom 150 mV and top 150 mV of the ADC range are dead zones that absorb noise and saturation so both ends are

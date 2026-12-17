@@ -76,6 +76,22 @@ inline void analogReadResolution(int) {}
 inline void analogSetPinAttenuation(uint8_t p, adc_attenuation_t a) { fake::adcAttenuation[p] = a; }
 inline uint32_t analogReadMilliVolts(uint8_t p) { return fake::adcMv[p]; }
 
+// LEDC PWM (Arduino-ESP32 core 2.x API): channels attach to pins; tests read the duty a pin is driven with.
+namespace fake {
+inline std::array<int, 16> ledcPin = [] { std::array<int, 16> a; a.fill(-1); return a; }();
+inline std::array<uint32_t, 16> ledcDuty{};
+inline std::array<uint32_t, 16> ledcHz{};
+inline std::array<int, 16> ledcBits = [] { std::array<int, 16> a; a.fill(0); return a; }();
+inline int ledcWrites = 0;                       // ledcWrite() calls: a steady LED must not be rewritten every loop
+inline int pwmDuty(int pin) {                    // duty a pin is driven with, -1 if no channel is attached to it
+    for (size_t ch = 0; ch < ledcPin.size(); ch++) if (ledcPin[ch] == pin) return (int)ledcDuty[ch];
+    return -1;
+}
+}
+inline double ledcSetup(uint8_t ch, double freq, uint8_t bits) { fake::ledcHz[ch] = (uint32_t)freq; fake::ledcBits[ch] = bits; return freq; }
+inline void ledcAttachPin(uint8_t pin, uint8_t ch) { fake::ledcPin[ch] = pin; fake::pin[pin].mode = OUTPUT; }
+inline void ledcWrite(uint8_t ch, uint32_t duty) { fake::ledcDuty[ch] = duty; fake::ledcWrites++; }
+
 // ---------------------------------------------------------------- String
 class String {
     std::string s_;
